@@ -1,133 +1,57 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
-icon: 'star'
+title: "Codex++: Tweak System for the Codex Desktop App"
+description: "Inject custom features, fix UI bugs, and manage tweaks in Codex without rebuilding the app. One-command install on macOS, Linux, and Windows."
 ---
 
-## Setting up
+Codex++ patches your local Codex.app installation to load a lightweight runtime that discovers and runs **tweaks** — small ES modules with a `start`/`stop` lifecycle. A built-in Tweak Manager appears inside Codex's own Settings UI, so you can enable, disable, and configure tweaks without leaving the app.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Installation" icon="download" href="/installation">
+    Install Codex++ on macOS, Linux, or Windows with a single command.
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Get patched and load your first tweak in under five minutes.
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Writing Tweaks" icon="code" href="/tweaks/overview">
+    Build custom tweaks using the TypeScript SDK and full API surface.
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="CLI Reference" icon="terminal" href="/cli/install">
+    Every command, flag, and option for the `codexplusplus` CLI.
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## How it works
 
-Everything you need to create world-class documentation.
+Codex++ injects a small loader stub into `Codex.app`'s asar bundle at install time. On launch, that loader pulls in a **runtime** from your user directory, which discovers tweaks and injects a Tweaks tab into Codex's Settings dialog.
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
-  </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
-  </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
-  </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+Everything beyond the one-time patch lives outside the app bundle — iterating on tweaks is just save-and-reload.
 
-## Make your content agent ready
-
-Make your docs work for humans and AI agents alike.
-
-<Columns cols={2}>
-  <Card
-    title="Prompt component"
-    icon="robot"
-    href="/agent-ready/prompt"
-  >
-    Embed shareable AI prompts readers can copy or open in Cursor.
+<CardGroup cols={2}>
+  <Card title="Architecture overview" icon="sitemap" href="/architecture/how-it-works">
+    Understand the loader, runtime, and tweak discovery flow.
   </Card>
-  <Card
-    title="Visibility"
-    icon="eye"
-    href="/agent-ready/visibility"
-  >
-    Show different content to humans and agents reading your docs.
+  <Card title="Update handling" icon="arrows-rotate" href="/architecture/update-handling">
+    How Codex++ survives Codex app updates and self-updates.
   </Card>
-  <Card
-    title="Contextual menu"
-    icon="bolt"
-    href="/agent-ready/contextual"
-  >
-    Give readers one-click access to Claude, ChatGPT, Cursor, and more.
-  </Card>
-  <Card
-    title="AI coding tools"
-    icon="wand-magic-sparkles"
-    href="/ai-tools/claude-code"
-  >
-    Set up Claude Code, Cursor, or Windsurf with Mintlify's skill.
-  </Card>
-</Columns>
+</CardGroup>
 
-## Need inspiration?
+## Key features
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+<CardGroup cols={2}>
+  <Card title="Auto-repair watcher" icon="shield-check" href="/architecture/update-handling">
+    A background watcher re-patches Codex automatically after app updates.
+  </Card>
+  <Card title="TypeScript SDK" icon="file-code" href="/tweaks/api-reference">
+    Full type definitions for every API surface a tweak can use.
+  </Card>
+  <Card title="MCP integration" icon="plug" href="/tweaks/mcp-integration">
+    Tweaks can expose MCP servers so their tools appear in Codex chat.
+  </Card>
+  <Card title="Troubleshooting" icon="wrench" href="/troubleshooting">
+    Fix Gatekeeper rejections, missing Tweaks tabs, and more.
+  </Card>
+</CardGroup>
+
+<Note>
+  Codex++ is alpha software. The architecture is stable, but real-device testing across all platforms is ongoing. PRs and issue reports are welcome on [GitHub](https://github.com/b-nnett/codex-plusplus).
+</Note>

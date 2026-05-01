@@ -1,0 +1,125 @@
+---
+title: "Codex++ changelog"
+description: "Release history for Codex++ installer, runtime, and SDK. Covers all versions from 0.1.0 through the latest release with added features, fixes, and changes."
+---
+
+Codex++ follows [semantic versioning](https://semver.org/) for the installer, runtime, SDK, and published CLI package. All notable changes are recorded here in reverse chronological order. The project is currently in alpha; breaking changes may occur between minor versions until a stable 1.0 release.
+
+<Note>
+  Tweak authors should also use semver release tags on their GitHub repositories so the Codex++ update manager can compare installed and available versions correctly.
+</Note>
+
+---
+
+## 0.1.3
+
+Full release notes: [`docs/releases/0.1.3.md`](https://github.com/b-nnett/codex-plusplus/blob/main/docs/releases/0.1.3.md)
+
+Codex++ 0.1.3 is an auto-update and maintenance release. It makes Codex++ refresh itself hourly, improves the Codex update repair flow, and caps local log growth so long-running installs stay tidy.
+
+**Upgrade note:** users on 0.1.2 should run the bootstrap installer once to move onto 0.1.3. After that, Codex++ checks for future releases hourly and prompts to restart Codex when a downloaded runtime update needs to be applied.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/b-nnett/codex-plusplus/main/install.sh | bash
+```
+
+Homebrew users:
+
+```sh
+brew update && brew upgrade codexplusplus
+codexplusplus install
+```
+
+### Added
+
+- Hourly Codex++ self-update checks through the watcher.
+- Automatic Codex++ runtime download, build, and repair when a newer release is available.
+- Restart prompts when Codex is already open and needs to reload a freshly updated runtime.
+- Visible Codex update mode status while the official Codex updater is running.
+- Codex beta app metadata support for watcher health checks and repair state.
+- Markdown rendering for the latest Codex++ release notes in Settings.
+- GitHub issue links appended to unexpected CLI failure output.
+
+### Changed
+
+- Codex update repair alerts are faster, clearer, and use Codex-branded restart prompts on macOS.
+- Runtime, loader, and watcher logs are capped at 10 MB.
+- Bundled example tweak sources removed from the release package. Default tweaks now come from their own dedicated release channels.
+- Codex++ Config subtitle now shows the installed Codex++ version.
+- Fixed Homebrew install instructions in documentation.
+
+### Fixed
+
+- Fixed negated installer flags such as `--no-default-tweaks`.
+- Fixed the repair flow to skip unnecessary re-signing when the patch is already intact.
+- Fixed Codex beta metadata detection so beta installs report watcher health correctly.
+
+---
+
+## 0.1.2
+
+Full release notes: [`docs/releases/0.1.2.md`](https://github.com/b-nnett/codex-plusplus/blob/main/docs/releases/0.1.2.md)
+
+Codex++ 0.1.2 is a resilience and tooling release. It fixes the Codex `26.429.20946` startup breakage that produced `MwD is not defined`, makes repair failures visible with actionable macOS alerts, and ships the first round of tweak developer tooling.
+
+### Added
+
+- `create-tweak`, `dev`, `validate-tweak`, and `safe-mode` installer commands for local tweak development and recovery.
+- Manifest validation helpers, permissions metadata, and optional tweak-provided MCP server declarations to the SDK.
+- Automatic Codex MCP config sync for enabled tweaks that declare `manifest.mcp`.
+- Auto-Repair Watcher health card on the Codex++ Config page, including a **Check Now** action.
+- macOS system alerts when update repair fails, with **Dismiss** and **Report on GitHub** actions.
+- Post-update restart prompt when Codex is already open without Codex++ loaded.
+- Regression tests for tweak enable/disable reload behavior, tweak discovery, and tweak storage.
+- CI coverage for tests and builds.
+
+### Fixed
+
+- Fixed enabling a previously disabled `scope: "main"` or `scope: "both"` tweak from Settings so the main-process half starts immediately, without requiring a Force Reload or app restart.
+- Fixed disabling a main-process tweak from Settings so loaded main-side tweak state is stopped before renderer hosts reload.
+- Fixed macOS update self-repair after Codex changed its minified window-services startup shape in version `26.429.20946`. The patcher now uses a fingerprint-based hook that is more resilient to future minification changes.
+- Fixed the launchd watcher writing unusable TypeScript source paths such as `src/cli.js`. Refreshed registration to use `launchctl bootstrap`.
+
+---
+
+## 0.1.1
+
+### Added
+
+- Native Codex window bridge for main-scope tweaks. Tweaks can now create Codex-registered chat windows for routes such as `/local/<conversation-id>`, enabling split-screen chat tweaks to render the real Codex chat UI instead of transcript clones or unregistered `BrowserView`s.
+- The installer now exposes Codex's internal window services to the Codex++ runtime during asar patching.
+- `codexplusplus` as the preferred CLI command, keeping `codex-plusplus` as an alias.
+- `codexplusplus update` / `codexplusplus self-update` to refresh Codex++ from GitHub source, rebuild it, and run `repair`.
+- `codexplusplus update-codex` for macOS Sparkle updates. Restores a Developer ID-signed Codex.app for the official updater, then lets the watcher reapply Codex++ after Codex restarts.
+- Native Windows PowerShell bootstrap script (`install.ps1`).
+- `update.sh` and `update.ps1` helper scripts for users whose shell does not yet have `codexplusplus` on PATH.
+- Homebrew formula scaffolding and Bun/global-install metadata so `codexplusplus` can be installed as a normal command.
+
+### Changed
+
+- Source bootstrap now installs local CLI shims into a writable PATH directory when possible, so `codexplusplus repair`, `codexplusplus status`, and `codexplusplus update` are available immediately after the first install.
+- macOS installs now preserve a signed Codex.app backup when available, supporting safer official Codex updates.
+- Settings injection hides Codex++ settings surfaces more cleanly when leaving Settings.
+
+### Fixed
+
+- Fixed the GitHub source installer failing on clean machines when `npm ci` rejects an out-of-sync workspace lockfile. The installer now runs `npm ci --workspaces --include-workspace-root --ignore-scripts` and falls back to `npm install` (removing only the stale lockfile) when needed.
+- Fixed fallback installs missing workspace dependencies such as `electron`, `chokidar`, or `@codex-plusplus/sdk`.
+- Fixed Windows install preflight using the macOS-only `Contents` bundle path.
+- Expanded Windows app discovery to cover common Squirrel and Electron install locations.
+- Hardened Windows scheduled-task repair command quoting.
+- Improved installer prerequisite and failure messages with human-readable `[!]` errors.
+
+---
+
+## 0.1.0
+
+Initial alpha release.
+
+- One-command GitHub installer via `install.sh`; no npm package or `npx` dependency.
+- Runtime-loaded local tweaks with Settings integration.
+- App-update repair watcher for re-patching Codex after app updates, using the locally installed CLI.
+- Codex++ release checks through GitHub Releases.
+- Default tweak seeding from Bennett UI Improvements and Custom Keyboard Shortcuts GitHub release channels, with `--no-default-tweaks` to opt out.
+- Review-only tweak update checks via required `githubRepo` manifest metadata.
+- In-app tweak manager with enable/disable, config, release links, and maintenance actions.

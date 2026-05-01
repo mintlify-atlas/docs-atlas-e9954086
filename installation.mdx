@@ -1,0 +1,102 @@
+---
+title: "Install Codex++ on macOS, Linux, and Windows"
+description: "Install Codex++ via Bun global install, a shell bootstrap script, or a PowerShell one-liner — then let the installer patch, sign, and watch your Codex app."
+---
+
+Codex++ ships three install paths: a Bun global package (fastest if you already have Bun), a shell bootstrap that downloads and builds from source for macOS and Linux, and a PowerShell one-liner for Windows. All three paths end in the same place: a patched Codex.app and a `codexplusplus` command on your PATH.
+
+## Prerequisites
+
+- **Bun install**: [Bun](https://bun.sh) installed globally.
+- **Shell bootstrap (macOS / Linux)**: Node.js 20+, `npm`, `curl`, and `tar`.
+- **PowerShell bootstrap (Windows)**: Node.js 20+ and `npm`.
+
+## Install
+
+<Tabs>
+  <Tab title="macOS / Linux">
+    <CodeGroup>
+
+```sh Bun
+bun install -g github:b-nnett/codex-plusplus
+codexplusplus install
+```
+
+```sh Shell bootstrap
+curl -fsSL https://raw.githubusercontent.com/b-nnett/codex-plusplus/main/install.sh | bash
+```
+
+    </CodeGroup>
+
+    The shell bootstrap downloads the repository source, installs dependencies, builds the project, and then runs the installer automatically. It also adds `codexplusplus` to a writable directory on your PATH when possible.
+
+    <Note>
+      On macOS, the installer needs write access to `Codex.app` inside `/Applications`. If macOS App Management blocks the write, go to **System Settings → Privacy & Security → App Management** and enable the toggle for your terminal app, then re-run the installer.
+    </Note>
+  </Tab>
+  <Tab title="Windows">
+    <CodeGroup>
+
+```sh Bun
+bun install -g github:b-nnett/codex-plusplus
+codexplusplus install
+```
+
+```powershell PowerShell bootstrap
+irm https://raw.githubusercontent.com/b-nnett/codex-plusplus/main/install.ps1 | iex
+```
+
+    </CodeGroup>
+
+    The PowerShell bootstrap downloads a zip of the repository, installs dependencies, builds the project, and runs the installer automatically.
+  </Tab>
+</Tabs>
+
+## What the installer does
+
+Running `codexplusplus install` performs these steps:
+
+1. **Locates Codex** at `/Applications/Codex.app` (macOS), `%LOCALAPPDATA%/codex/...` (Windows), or the Linux equivalent — or at the path you pass with `--app`.
+2. **Backs up originals** — `app.asar`, `Info.plist`, and the Electron Framework binary are saved to `<user-data-dir>/backup/`.
+3. **Patches `app.asar`** — replaces the entry point with `codex-plusplus-loader.cjs` so the runtime loads on startup.
+4. **Updates `Info.plist`** — recomputes the asar header SHA-256 and writes it into `ElectronAsarIntegrity` so Electron's integrity check passes.
+5. **Flips the integrity fuse** — sets `EnableEmbeddedAsarIntegrityValidation` to `off` in the Electron Framework binary as an additional safeguard.
+6. **Re-signs on macOS** — runs `codesign --force --deep --sign -` to ad-hoc sign the modified app bundle.
+7. **Installs the auto-repair watcher** — a launch agent or login item that detects Codex app updates and re-runs `codexplusplus repair --quiet` to re-apply the patch automatically.
+8. **Installs the default tweak set** — downloads and installs the bundled default tweaks from their latest GitHub releases, unless you pass `--no-default-tweaks`.
+
+## Install options
+
+| Flag | Default | Description |
+|---|---|---|
+| `--app <path>` | auto-detected | Path to Codex.app or install directory. |
+| `--fuse` / `--no-fuse` | `true` | Flip Electron's embedded asar integrity fuse. |
+| `--resign` / `--no-resign` | `true` | Ad-hoc code sign Codex.app on macOS. |
+| `--watcher` / `--no-watcher` | `true` | Install the auto-repair watcher. |
+| `--default-tweaks` / `--no-default-tweaks` | `true` | Install the default tweak set from the latest GitHub releases. |
+
+## macOS re-signing and Gatekeeper
+
+The installer modifies `Codex.app`, which invalidates the original Developer ID signature from OpenAI. Codex++ re-signs the bundle ad-hoc using `codesign`. On the first launch after patching, macOS Gatekeeper may ask you to confirm that you want to open the app — click **Open** to proceed.
+
+Because the bundle is ad-hoc signed rather than Developer ID signed, Sparkle (Codex's built-in auto-updater) cannot safely install official Codex updates while the patch is active. To update Codex on macOS, use:
+
+```sh
+codexplusplus update-codex
+```
+
+This restores a Developer ID-signed copy of Codex.app so the official updater can run. After Codex updates and restarts, the watcher automatically re-applies the Codex++ patch to the new version.
+
+## Uninstall
+
+To remove Codex++, restore Codex.app from its backup, and uninstall the watcher:
+
+```sh
+codexplusplus uninstall
+```
+
+Your tweaks and config in `<user-data-dir>/tweaks/` are left in place. Delete them manually if you want a complete clean-up.
+
+<Warning>
+  Uninstall requires the backup created during the original install. If the backup has been deleted, the command will exit with an error. In that case, reinstalling Codex from the official source is the safest recovery path.
+</Warning>

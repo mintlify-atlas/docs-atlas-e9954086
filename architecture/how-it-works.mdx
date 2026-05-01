@@ -1,0 +1,118 @@
+---
+title: "How Codex++ works under the hood"
+description: "How Codex++ injects a loader stub into app.asar, loads a hot-reloadable runtime from user-dir, discovers tweaks, and injects the Tweaks tab into Settings."
+---
+
+Codex++ is structured as two distinct layers that cooperate at startup. A one-time installer patch writes a small loader stub directly into Codex's app bundle. That stub then delegates everything else — the runtime, tweaks, and Settings UI integration — to files that live entirely outside the app bundle in your user data directory. This separation means you can iterate on tweaks and even on the runtime itself without re-running the installer.
+
+## Two-layer architecture
+
+The installer's job is narrow: punch a hole in the bundle so our code runs first. The runtime's job covers everything else.
+
+| Layer | Responsibility | Where it lives |
+|---|---|---|
+| **Loader stub** | Runs before Codex's own entry; bootstraps the runtime | Inside `app.asar` (patched once) |
+| **Runtime** | Registers preloads, discovers tweaks, hosts IPC, injects Settings UI | `<user-data-dir>/runtime/` (hot-reloadable) |
+
+Because the runtime lives outside the app bundle, Codex updates can replace the bundle without touching your tweaks or configuration. The watcher re-applies only the thin loader patch after an update. See [Automatic updates and repair](/architecture/update-handling) for how that works.
+
+## File layout
+
+| Thing | Location |
+|---|---|
+| Loader stub | `Codex.app/Contents/Resources/app.asar` |
+| Runtime | `<user-data-dir>/runtime/` |
+| Tweaks | `<user-data-dir>/tweaks/` |
+| Config | `<user-data-dir>/config.json` |
+| Backup | `<user-data-dir>/backup/` |
+
+`<user-data-dir>` resolves to a different path on each OS:
+
+- **macOS:** `~/Library/Application Support/codex-plusplus/`
+- **Linux:** `$XDG_DATA_HOME/codex-plusplus/` (defaults to `~/.local/share/codex-plusplus/`)
+- **Windows:** `%APPDATA%/codex-plusplus/`
+
+The runtime directory contains three files managed by Codex++:
+
+```
+runtime/
+├── main.js              # main process: hooks BrowserWindow, manages IPC
+├── preload.js           # bundled preload script (renderer side)
+└── tweak-discovery.js   # locates and validates tweaks in the tweaks/ folder
+```
+
+User tweaks are never touched by the installer or repair commands:
+
+```
+tweaks/
+└── <tweak-id>/
+    ├── manifest.json    # id, name, version, githubRepo, minRuntime, …
+    └── index.js         # start(api) / stop() exports
+```
+
+## Boot sequence
+
+<Steps>
+  <Step title="User launches Codex.app">
+    The OS hands off the bundle to Electron in the normal way.
+  </Step>
+  <Step title="Gatekeeper verifies the re-signed app">
+    On macOS, Gatekeeper checks the ad-hoc signature applied by the installer. Because the user already approved the app before installation, the ad-hoc signature passes without prompting.
+  </Step>
+  <Step title="Electron checks the asar integrity hash">
+    Electron reads `Info.plist` and compares `ElectronAsarIntegrity["Resources/app.asar"]` against the actual asar. The installer recomputed this hash after injecting the loader, so it matches. The `EnableEmbeddedAsarIntegrityValidation` fuse is also flipped off as a belt-and-suspenders measure.
+  </Step>
+  <Step title="Loader runs">
+    `package.json#main` now points to `codex-plusplus-loader.cjs` inside the asar. The loader:
+
+    1. Reads `__codexpp.userRoot` from `package.json`.
+    2. Sets the `CODEX_PLUSPLUS_USER_ROOT` and `CODEX_PLUSPLUS_RUNTIME` environment variables.
+    3. `require()`s `<userRoot>/runtime/main.js`.
+    4. `require()`s `__codexpp.originalMain` — Codex's real entry point — so Codex starts normally.
+  </Step>
+  <Step title="Runtime initialises in the main process">
+    `runtime/main.js` runs before Codex's own entry has done anything significant. It:
+
+    - Registers our preload via `session.setPreloads()` (additive — Codex's own preload still runs).
+    - Discovers tweaks under `<userRoot>/tweaks/`.
+    - Starts all main-scoped tweaks immediately.
+    - Sets up IPC handlers so renderers can query the tweak list and user paths.
+  </Step>
+  <Step title="Codex creates its BrowserWindow">
+    When Codex creates a `BrowserWindow`, Electron runs both Codex's preload and our preload in every renderer process.
+  </Step>
+  <Step title="Our preload runs in each renderer">
+    `runtime/preload.js`:
+
+    1. Installs a React DevTools-shaped global hook so we can fiber-walk the React tree later if needed.
+    2. Asks the main process for the tweak list and user paths over IPC.
+    3. `require()`s each renderer-scoped tweak's entry and calls `start(api)`.
+    4. Starts the Settings injector.
+    5. Mounts the built-in Tweak Manager section.
+  </Step>
+  <Step title="Settings injector activates when Settings is opened">
+    The injector runs a `MutationObserver` watching the document. When the user opens **Settings**:
+
+    1. The injector detects the Radix `[role="dialog"]` matching "Settings".
+    2. It appends a **Tweaks** tab to the dialog's `[role="tablist"]`.
+    3. It creates a sibling content panel that shows registered tweak sections when the tab is active and hides when other tabs are clicked.
+  </Step>
+</Steps>
+
+## Why these design choices
+
+### Patch the asar entry instead of relying on the fuse alone
+
+Codex's asar is ~115 MB. Swapping the entire file on every install or update would be slow for no reason. Patching the entry adds roughly 1 KB. The `EnableEmbeddedAsarIntegrityValidation` fuse is still flipped as a safety net — if a future Codex release reintroduces asar integrity checks through a different mechanism, the fuse neutralises it.
+
+### Ad-hoc re-sign instead of disabling SIP
+
+Re-signing is local-only and fully reversible. Ad-hoc signatures are accepted by Gatekeeper for apps the user already approved. Codex++ never touches SIP, hardened runtime, or any kernel-level protections.
+
+### Preload and DOM observation instead of source-patching the React tree
+
+Codex is a Vite/Rollup build with a single minified entry chunk and no module registry exposed at runtime — there is no `webpackChunk` trick available. Patching the minified source is fragile because the bundle changes with every Codex release. The preload approach depends only on stable Radix UI attributes (`[role="dialog"]`, `[role="tablist"]`) which survive routine Codex updates.
+
+### Separate runtime in user-dir
+
+The installer's only job is the one-time "punch a hole" step. Keeping the runtime outside the bundle means you can update tweaks, swap out runtime files, or roll back to a previous runtime version without touching Codex.app at all. It also means the watcher only needs to re-apply a tiny patch after a Codex update, not rebuild anything.

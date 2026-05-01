@@ -1,0 +1,53 @@
+---
+title: "Codex++: Tweak Codex Without Rebuilding the App"
+description: "Codex++ injects a loader into Codex.app that discovers and runs custom tweaks outside the bundle. Hot-reloadable, no rebuild needed. macOS, Linux, Windows."
+---
+
+Codex++ is a tweak system for the [Codex](https://chatgpt.com/codex) desktop app. Instead of rebuilding or forking the application, Codex++ modifies the installed `app.asar` bundle to load a lightweight runtime from your user directory. That runtime discovers **tweaks** — small ES modules you drop into a folder — and injects a Tweaks tab directly into Codex's Settings dialog so you can manage everything without leaving the app.
+
+## How it works
+
+The installer patches Codex.app's `app.asar` entry point to require a loader stub. When Codex launches, that loader pulls in the **runtime** from your user data directory. The runtime scans the `tweaks/` folder, imports each tweak module, and calls its `start(api)` function. It also injects a **Tweaks** tab into Codex's Settings UI where you can enable, disable, and configure tweaks in-app.
+
+Because the runtime and all tweaks live outside the app bundle, iterating on a tweak is just a matter of editing a file and pressing Cmd/Ctrl+R to reload.
+
+Each tweak is a folder containing a `manifest.json` and an entry script (`index.js`, `.mjs`, or `.ts`). The manifest declares the tweak's id, name, version, and GitHub repository. The entry script exports a `{ start(api), stop() }` object — the `start` function receives an API object scoped to the process the tweak runs in, and `stop` is called on shutdown or when the tweak is disabled.
+
+## User data directory
+
+All runtime state, tweaks, config, logs, and backups are stored under a per-OS user data directory:
+
+| Location | Path |
+|---|---|
+| Loader stub | `Codex.app/Contents/Resources/app.asar` (entry replaced with `loader.cjs`) |
+| Runtime | `<user-data-dir>/runtime/` |
+| Tweaks | `<user-data-dir>/tweaks/` |
+| Config | `<user-data-dir>/config.json` |
+| Backup | `<user-data-dir>/backup/` |
+
+`<user-data-dir>` resolves to:
+
+- **macOS**: `~/Library/Application Support/codex-plusplus/`
+- **Linux**: `$XDG_DATA_HOME/codex-plusplus/` (default `~/.local/share/codex-plusplus/`)
+- **Windows**: `%APPDATA%/codex-plusplus/`
+
+## Where to go next
+
+<CardGroup cols={2}>
+  <Card title="Installation" icon="download" href="/installation">
+    Install Codex++ on macOS, Linux, or Windows with a single command.
+  </Card>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Get patched and load your first tweak in under five minutes.
+  </Card>
+  <Card title="Writing tweaks" icon="code" href="/tweaks/overview">
+    Build custom tweaks using the TypeScript SDK and full API surface.
+  </Card>
+  <Card title="CLI reference" icon="terminal" href="/cli/install">
+    Every command, flag, and option for the `codexplusplus` CLI.
+  </Card>
+</CardGroup>
+
+<Note>
+  Codex++ is alpha software. The architecture is stable, but real-device testing across all platforms is still ongoing. PRs and issue reports are welcome on [GitHub](https://github.com/b-nnett/codex-plusplus).
+</Note>

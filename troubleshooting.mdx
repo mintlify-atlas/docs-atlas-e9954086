@@ -1,0 +1,135 @@
+---
+title: "Troubleshooting Codex++ installation issues"
+description: "Step-by-step fixes for common Codex++ problems: Gatekeeper rejections, missing Tweaks tab, tweaks failing to load, incomplete uninstalls, and watcher issues."
+---
+
+Codex++ patches your local Codex.app installation, which means its health depends on the app bundle remaining in the expected state, a valid ad-hoc signature, and the watcher service staying active. Most problems fall into a small set of known patterns — the issues below walk through each one and the exact commands to resolve it.
+
+<AccordionGroup>
+  <Accordion title="Codex is damaged and cannot be opened — Gatekeeper rejection">
+    The ad-hoc re-sign step failed or was skipped during install or repair. Run the automated diagnosis first:
+
+    ```sh
+    codexplusplus doctor
+    ```
+
+    If the signature check still fails, manually re-sign and clear the quarantine flag:
+
+    ```sh
+    codesign --force --deep --sign - /Applications/Codex.app
+    xattr -dr com.apple.quarantine /Applications/Codex.app
+    ```
+
+    After running these commands, try launching Codex again. If macOS prompts you to allow the app, click **Open**.
+  </Accordion>
+
+  <Accordion title="App launches but nothing about Codex++ appears">
+    If Codex opens normally but there is no sign of Codex++ anywhere, the loader is likely not being executed. Work through the following steps:
+
+    1. Open DevTools from the **View** menu and look for `[codex-plusplus]` lines in the console.
+    2. Check the loader log at `~/Library/Application Support/codex-plusplus/log/loader.log`.
+    3. If the log is empty, the integrity check failed and the app silently fell back to its unpatched state. Run:
+
+    ```sh
+    codexplusplus repair
+    ```
+
+    On Linux, the log path follows `$XDG_DATA_HOME/codex-plusplus/log/loader.log` (defaulting to `~/.local/share/codex-plusplus/log/loader.log`). On Windows it is `%APPDATA%\codex-plusplus\log\loader.log`.
+  </Accordion>
+
+  <Accordion title="Codex auto-updated and the patch is gone">
+    The launchd / systemd / scheduled-task watcher should detect a changed `app.asar` and re-apply the patch automatically. To force it immediately:
+
+    ```sh
+    codexplusplus repair
+    ```
+
+    If repair does not help, first verify the watcher is installed and running:
+
+    ```sh
+    # macOS
+    launchctl list | grep codexplusplus
+
+    # Linux
+    systemctl --user status codex-plusplus-watcher
+
+    # Windows
+    schtasks /Query /TN codex-plusplus-watcher
+    ```
+
+    If the watcher entry is missing, re-run the installer to register it.
+  </Accordion>
+
+  <Accordion title="Tweaks tab does not appear in Settings">
+    The Settings injector uses a `MutationObserver` that waits for a Radix `[role="dialog"]` matching the Settings panel and appends the Tweaks tab to the dialog's `[role="tablist"]`. If Codex changes its Settings DOM structure, the heuristics may stop matching.
+
+    As a workaround while waiting for an update:
+
+    1. Open DevTools and run the following while Settings is open:
+
+    ```javascript
+    document.querySelectorAll('[role=dialog]')
+    ```
+
+    2. If nothing matches, the dialog is using different attributes. Please [file an issue](https://github.com/b-nnett/codex-plusplus/issues) and include the markup snippet from DevTools.
+
+    <Note>
+      Your tweaks still load even when the tab is missing — check the DevTools console for `[codex-plusplus]` output to confirm. The settings UI simply has no panel to attach to yet.
+    </Note>
+  </Accordion>
+
+  <Accordion title="Tweak fails to load">
+    A failed tweak load appears in the renderer console as:
+
+    ```
+    [codex-plusplus] tweak load failed: <id> <error>
+    ```
+
+    Open DevTools and check the full error message. Common causes:
+
+    - `manifest.json` is not valid JSON
+    - Missing required fields: `id`, `name`, or `version`
+    - The entry script throws an exception during `require()`
+    - ESM-style `export default` in a `.js` file — use `.mjs` or `module.exports` instead
+
+    You can validate a tweak manifest directly:
+
+    ```sh
+    codexplusplus validate-tweak ./path/to/your-tweak
+    ```
+  </Accordion>
+
+  <Accordion title="Uninstall is incomplete">
+    The uninstaller restores only files that were backed up at install time. If you have upgraded Codex++ and the original Codex app version no longer matches the backup, the restored backup may be stale.
+
+    To recover cleanly, choose one of the following:
+
+    - **Reinstall Codex from a fresh download** — download a clean Codex.app from the official source and replace the one on disk.
+    - **Re-patch then uninstall** — run `codexplusplus install` against the currently installed Codex, which creates a fresh backup, then run `codexplusplus uninstall`.
+  </Accordion>
+
+  <Accordion title="I want to start fresh">
+    Uninstall the patch and remove all Codex++ user data:
+
+    ```sh
+    codexplusplus uninstall
+    rm -rf ~/Library/Application\ Support/codex-plusplus
+    ```
+
+    On Linux, replace the path with `$XDG_DATA_HOME/codex-plusplus` (or `~/.local/share/codex-plusplus`). On Windows, use `%APPDATA%\codex-plusplus`.
+
+    Then reinstall Codex.app from the official download before running `codexplusplus install` again.
+  </Accordion>
+</AccordionGroup>
+
+## Getting more help
+
+**Automated diagnosis.** Run `codexplusplus doctor` to check the patch state, watcher health, and signature validity in one pass. It prints a summary of anything that needs attention and suggests the appropriate repair command.
+
+```sh
+codexplusplus doctor
+```
+
+**GitHub issues.** If `doctor` does not resolve the problem, open an issue at [github.com/b-nnett/codex-plusplus/issues](https://github.com/b-nnett/codex-plusplus/issues). Include your platform, Codex app version, Codex++ version (`codexplusplus status`), and the relevant log lines or console output.
+
+**Discord.** For real-time help, join the community at [discord.gg/6bY6gGX36H](https://discord.gg/6bY6gGX36H).

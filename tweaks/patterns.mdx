@@ -1,0 +1,212 @@
+---
+title: "Common tweak patterns and examples"
+description: "Practical patterns for waiting for DOM elements, reading React props, replacing button behavior, adding keybinds, and bridging renderer to main over IPC."
+---
+
+Most tweaks follow a small set of recurring patterns: wait for a Codex element to appear, read props off a React component, intercept a button click, or wire up a global keybind. This page shows each pattern with working code and explains the reasoning behind it. All examples assume `scope: "renderer"` unless otherwise noted.
+
+## TypeScript and the SDK
+
+If you want full type checking, install the SDK as a dev dependency and use `defineTweak`:
+
+```sh
+npm install --save-dev @codex-plusplus/sdk
+```
+
+```ts
+import { defineTweak } from "@codex-plusplus/sdk";
+
+export default defineTweak({
+  start(api) {
+    // api is fully typed here
+  },
+  stop() {},
+});
+```
+
+You must compile to JavaScript yourself before placing the tweak in your tweaks directory. The runtime does not transpile TypeScript. Use any bundler you prefer — `esbuild`, `tsup`, or `rollup` all work well.
+
+---
+
+## Pattern 1: Wait for a Codex element to exist
+
+Codex renders most of its UI asynchronously. Never poll with `setInterval` — use `api.react.waitForElement` instead. It uses a `MutationObserver` internally and is cheaper than polling.
+
+```ts
+const composer = await api.react.waitForElement("[data-testid='composer']");
+composer.style.outline = "2px solid hotpink";
+```
+
+Pass an optional timeout in milliseconds as the second argument. The promise rejects if the element does not appear in time:
+
+```ts
+try {
+  const el = await api.react.waitForElement("[data-testid='sidebar']", 5000);
+  // element found within 5 seconds
+} catch {
+  api.log.warn("sidebar did not appear within 5 s");
+}
+```
+
+---
+
+## Pattern 2: Read props from a Codex React component
+
+Use `api.react.getFiber` to walk from a DOM node into the React fiber tree, then inspect `memoizedProps` to read the component's current props.
+
+```ts
+const node = document.querySelector("[data-testid='message-row']");
+const fiber = api.react.getFiber(node);
+console.log(fiber?.memoizedProps);
+```
+
+If you have a child element and need to find a named ancestor component, use `findOwnerByName`:
+
+```ts
+const row = document.querySelector("[data-testid='message-row']");
+const card = api.react.findOwnerByName(row, "MessageCard");
+const conversationId = card?.memoizedProps?.conversationId;
+api.log.info("conversation:", conversationId);
+```
+
+<Warning>
+  `memoizedProps` reflects the last rendered state. It can be stale if the component has re-rendered since you captured the fiber reference. Re-query when you need fresh data.
+</Warning>
+
+---
+
+## Pattern 3: Replace a button's behavior
+
+Attaching a second `click` listener does not always override the original — React synthetic events can interfere. The reliable approach is to clone the button, replace the original, and attach your listener to the clone. Cloning removes all React event bindings from the element.
+
+```ts
+const btn = await api.react.waitForElement("button[aria-label='Send']");
+const clone = btn.cloneNode(true) as HTMLElement;
+btn.replaceWith(clone);
+
+clone.addEventListener("click", (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  // your custom behavior
+}, true);
+```
+
+Store a reference to `btn` and `clone` so you can restore the original in `stop()`:
+
+```ts
+let originalBtn: Element | null = null;
+let cloneBtn: Element | null = null;
+
+export default {
+  async start(api) {
+    originalBtn = await api.react.waitForElement("button[aria-label='Send']");
+    cloneBtn = originalBtn.cloneNode(true) as Element;
+    originalBtn.replaceWith(cloneBtn);
+    cloneBtn.addEventListener("click", handleClick, true);
+  },
+  stop() {
+    if (cloneBtn && originalBtn) {
+      cloneBtn.replaceWith(originalBtn);
+    }
+    cloneBtn = null;
+    originalBtn = null;
+  },
+};
+```
+
+---
+
+## Pattern 4: Add a global keybind
+
+Attach a `keydown` listener directly on `window` (or `addEventListener` without a target, which defaults to the current `globalThis`).
+
+```ts
+function handleKeydown(e: KeyboardEvent) {
+  if (e.metaKey && e.shiftKey && e.key === "K") {
+    e.preventDefault();
+    doThing();
+  }
+}
+
+export default {
+  start(api) {
+    addEventListener("keydown", handleKeydown);
+  },
+  stop() {
+    removeEventListener("keydown", handleKeydown);
+  },
+};
+```
+
+Use `e.metaKey` for `Cmd` on macOS and `e.ctrlKey` for `Ctrl` on Linux/Windows. If you want the same shortcut on all platforms, check both:
+
+```ts
+if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key === "K") { /* … */ }
+```
+
+---
+
+## Pattern 5: IPC between renderer and main
+
+When a tweak uses `scope: "both"`, `start(api)` is called once in each process. Use `api.process` to branch, and use `api.ipc` to communicate between the two sides.
+
+```ts
+import { defineTweak } from "@codex-plusplus/sdk";
+
+export default defineTweak({
+  start(api) {
+    if (api.process === "main") {
+      // Register a handler that the renderer can invoke
+      api.ipc.handle?.("get-system-info", () => {
+        return { platform: process.platform, pid: process.pid };
+      });
+    }
+
+    if (api.process === "renderer") {
+      // Call the main-side handler and use the result
+      api.react.waitForElement("[data-testid='toolbar']").then(async (toolbar) => {
+        const info = await api.ipc.invoke<{ platform: string; pid: number }>(
+          "get-system-info"
+        );
+        toolbar.title = `Running on ${info.platform}`;
+      });
+    }
+  },
+});
+```
+
+---
+
+## Lifecycle
+
+Understanding when each lifecycle method runs helps you write correct setup and teardown code.
+
+**`start(api)`** is called once after the runtime determines the tweak should run:
+- For `scope: "renderer"` tweaks, this is after the page DOM is ready.
+- For `scope: "main"` tweaks, this is shortly after the app launches.
+- For `scope: "both"` tweaks, it is called once per process, independently.
+
+**`stop()`** is called on:
+- App shutdown (main side)
+- The user disabling the tweak in the Tweak Manager
+- Hot reload (the runtime calls `stop()` before re-invoking `start()`)
+
+Make `stop()` idempotent — calling it more than once should be safe. Clean up everything you set up: DOM nodes you inserted, event listeners, IPC handlers, timers, and settings handles.
+
+---
+
+## Debugging
+
+**DevTools:** open from **View → Developer Tools** or the Codex command palette. The renderer DevTools give you a console, element inspector, and network panel.
+
+**Console filter:** filter by `[codex-plusplus]` to isolate messages from the runtime and your tweak.
+
+**Log files:** main-process errors are written to `<userRoot>/log/main.log`:
+
+| OS | Path |
+|---|---|
+| macOS | `~/Library/Application Support/codex-plusplus/log/main.log` |
+| Linux | `~/.local/share/codex-plusplus/log/main.log` |
+| Windows | `%APPDATA%\codex-plusplus\log\main.log` |
+
+**CLI diagnostics:** run `codexplusplus doctor` from a terminal to check the installer and runtime integrity.

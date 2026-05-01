@@ -1,81 +1,224 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
-icon: 'rocket'
+title: "Get started with Codex++"
+description: "Install Codex++, verify the patch, open the built-in Tweaks tab, scaffold your first tweak, and reload Codex to see it running — all in a few minutes."
 ---
 
-## Get started in three steps
+By the end of this guide you will have Codex++ installed and patched into Codex, the Tweaks tab visible in Settings, and a working first tweak loaded in the app. The whole process takes less than five minutes on a machine that already has Node.js installed.
 
-Get your documentation site running locally and make your first customization.
+<Steps>
 
-### Step 1: Set up your local environment
+  <Step title="Install Codex++">
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+    Pick the method that matches your platform and package manager.
 
-### Step 2: Deploy your changes
+    <Tabs>
+      <Tab title="macOS / Linux — shell bootstrap">
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+```sh
+curl -fsSL https://raw.githubusercontent.com/b-nnett/codex-plusplus/main/install.sh | bash
+```
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+      The bootstrap downloads the source, builds it, and runs the installer in one shot. It also adds `codexplusplus` to your PATH.
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+      </Tab>
+      <Tab title="Windows — PowerShell">
 
-### Step 3: Go live
+```powershell
+irm https://raw.githubusercontent.com/b-nnett/codex-plusplus/main/install.ps1 | iex
+```
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+      </Tab>
+      <Tab title="Bun (all platforms)">
+
+```sh
+bun install -g github:b-nnett/codex-plusplus
+codexplusplus install
+```
+
+      </Tab>
+    </Tabs>
+
+    <Note>
+      On macOS, the installer needs write access to `/Applications/Codex.app`. If you see a permission error, open **System Settings → Privacy & Security → App Management**, enable the toggle for your terminal app, then re-run the installer.
+    </Note>
+
+  </Step>
+
+  <Step title="Verify the install">
+
+    Run `status` to confirm the patch was applied and check key paths:
+
+```sh
+codexplusplus status
+```
+
+    You should see output similar to:
+
+```
+codex-plusplus status
+  user dir:     ~/Library/Application Support/codex-plusplus
+  tweaks dir:   ~/Library/Application Support/codex-plusplus/tweaks
+  log dir:      ~/Library/Application Support/codex-plusplus/log
+  safe mode:    disabled
+
+install
+  installed:    2026-05-01T00:00:00.000Z
+  version:      0.1.3
+  ...
+```
+
+    If the output shows "Not installed", re-run `codexplusplus install`.
+
+  </Step>
+
+  <Step title="Launch Codex and open Settings → Tweaks">
+
+    Start Codex normally. On macOS, Gatekeeper may ask you to confirm opening the re-signed app — click **Open**.
+
+    Once Codex is running, open **Settings** (gear icon or Cmd/Ctrl+,) and look for the **Tweaks** tab. If the tab is present, the runtime loaded successfully and any installed tweaks are listed there.
+
+    <Tip>
+      If the Tweaks tab does not appear, run `codexplusplus doctor` in a terminal to diagnose signature, fuse, or asar integrity issues.
+    </Tip>
+
+  </Step>
+
+  <Step title="Create your first tweak">
+
+    Use the `create-tweak` command to scaffold a new tweak directory:
+
+```sh
+codexplusplus create-tweak ~/my-first-tweak --id com.you.my-first-tweak --name "My First Tweak"
+```
+
+    This creates the following structure:
+
+    ```
+    my-first-tweak/
+    ├── manifest.json
+    ├── index.js
+    ├── package.json
+    └── README.md
+    ```
+
+    The generated `manifest.json` looks like this:
+
+```json
+{
+  "id": "com.you.my-first-tweak",
+  "name": "My First Tweak",
+  "version": "0.1.0",
+  "githubRepo": "you/my-first-tweak",
+  "description": "A Codex++ tweak.",
+  "scope": "both",
+  "main": "index.js"
+}
+```
+
+    And `index.js` exports a `start` / `stop` lifecycle. Here is the minimal renderer form from the README that registers a settings section:
+
+```js
+module.exports = {
+  start(api) {
+    api.settings.register({
+      id: "my-tweak",
+      title: "My Tweak",
+      render(root) {
+        root.innerHTML = "<p>hello</p>";
+      },
+    });
+  },
+  stop() {},
+};
+```
+
+    The `api.settings.register` call adds a row to the **Settings → Tweaks** tab. You can render any DOM you like inside the `root` element.
+
+    Now copy (or symlink) the tweak directory into your tweaks folder:
+
+    <Tabs>
+      <Tab title="macOS">
+
+```sh
+cp -r ~/my-first-tweak \
+  "$HOME/Library/Application Support/codex-plusplus/tweaks/"
+```
+
+      </Tab>
+      <Tab title="Linux">
+
+```sh
+cp -r ~/my-first-tweak \
+  "${XDG_DATA_HOME:-$HOME/.local/share}/codex-plusplus/tweaks/"
+```
+
+      </Tab>
+      <Tab title="Windows">
+
+```powershell
+Copy-Item -Recurse "$HOME\my-first-tweak" `
+  "$env:APPDATA\codex-plusplus\tweaks\"
+```
+
+      </Tab>
+    </Tabs>
+
+    <Tip>
+      During development, use `codexplusplus dev ~/my-first-tweak` instead of copying. This symlinks the directory and watches for changes so each save is reflected on the next reload.
+    </Tip>
+
+  </Step>
+
+  <Step title="Reload Codex to load the tweak">
+
+    Press **Cmd+R** (macOS) or **Ctrl+R** (Linux / Windows) inside the Codex window, or restart the app. The runtime re-scans the tweaks directory on each load.
+
+    Open **Settings → Tweaks** — your tweak should now appear in the list. Click into it to see the settings section you registered.
+
+  </Step>
+
+</Steps>
+
+## Minimal tweak example
+
+A complete, working tweak needs just two files. This example registers a settings page that renders a button:
+
+```json
+{
+  "id": "com.you.my-tweak",
+  "name": "My Tweak",
+  "version": "0.1.0",
+  "githubRepo": "you/my-tweak",
+  "description": "Adds a button.",
+  "minRuntime": "0.1.0"
+}
+```
+
+```js
+module.exports = {
+  start(api) {
+    api.settings.register({
+      id: "my-tweak",
+      title: "My Tweak",
+      render(root) {
+        root.innerHTML = `<button>hi</button>`;
+      },
+    });
+    api.log.info("started");
+  },
+  stop() {},
+};
+```
+
+Drop both files into a folder inside your tweaks directory and reload.
 
 ## Next steps
 
-Now that you have your docs running, explore these key features:
-
 <CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
+  <Card title="Writing tweaks" icon="code" href="/tweaks/overview">
+    Full API surface, manifest fields, TypeScript SDK, and patterns.
+  </Card>
+  <Card title="CLI reference" icon="terminal" href="/cli/install">
+    All commands and flags for installing, repairing, and managing tweaks.
+  </Card>
 </CardGroup>
-
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>

@@ -1,0 +1,155 @@
+---
+title: "Tweak manifest.json reference"
+description: "Every manifest.json field with its type, required/optional status, and examples — extracted from the TweakManifest interface in the Codex++ SDK."
+---
+
+Every tweak must include a `manifest.json` at the root of its folder. The runtime reads this file before loading any code: it provides the tweak's identity, controls which process it runs in, declares its capabilities to users, and supplies the GitHub repository used for daily update checks. If validation fails, the tweak is shown in the Tweak Manager with an error and its `start()` is never called.
+
+## Fields
+
+<ParamField path="id" type="string" required>
+  Reverse-DNS-style unique identifier, for example `"com.you.my-tweak"`. Must contain only letters, numbers, dots, underscores, and dashes. This value is used as the namespace key for storage, IPC channels, and the filesystem sandbox — changing it after publishing is a breaking change.
+</ParamField>
+
+<ParamField path="name" type="string" required>
+  Short human-readable display name shown in the Tweak Manager list and in the settings sidebar. Keep it concise.
+</ParamField>
+
+<ParamField path="version" type="string" required>
+  Semver version string, for example `"0.1.0"`. The runtime compares this against the latest GitHub release to determine whether to show an **Update Available** badge. Non-semver values generate a validation warning but do not prevent loading.
+</ParamField>
+
+<ParamField path="githubRepo" type="string" required>
+  GitHub repository slug in `owner/repo` form, for example `"you/my-tweak"`. Codex++ queries `https://api.github.com/repos/<owner>/<repo>/releases/latest` at most once per day per tweak. Updates are never installed automatically; the manager links to the release page so users can review the diff before replacing local files.
+</ParamField>
+
+<ParamField path="description" type="string">
+  One-line description rendered below the tweak's name in the Tweak Manager.
+</ParamField>
+
+<ParamField path="author" type="string | object">
+  Author info. Either a plain string (treated as a display name) or a `TweakAuthor` object. When a `url` is provided in the object form, the name becomes a clickable link in the Tweak Manager. See [TweakAuthor shape](#tweakauthor-object) below.
+</ParamField>
+
+<ParamField path="homepage" type="string">
+  URL rendered as a link next to the author in the Tweak Manager. Useful for linking to a dedicated readme or release page that is separate from the GitHub repo.
+</ParamField>
+
+<ParamField path="iconUrl" type="string">
+  Icon displayed next to the tweak's name. Accepts:
+  - An `https://` URL
+  - A path relative to the manifest file, for example `"./icon.png"`
+  - A `data:` URL
+
+  If absent, the runtime renders a generated initial avatar.
+</ParamField>
+
+<ParamField path="tags" type="string[]">
+  Optional array of tag strings, for example `["ui", "shortcut"]`. Currently used for display only; future releases may support tag-based filtering.
+</ParamField>
+
+<ParamField path="minRuntime" type="string">
+  Semver range string specifying the minimum Codex++ runtime version required to run this tweak, for example `">=0.2.0"`. If the installed runtime is older, the tweak is disabled with a message prompting the user to update Codex++.
+</ParamField>
+
+<ParamField path="scope" type='"renderer" | "main" | "both"' default="renderer">
+  Controls which process the tweak runs in. Defaults to `"renderer"` when omitted.
+
+  - `"renderer"` — runs in the Electron renderer process. Has access to the DOM, `settings`, `react`, `ipc`, `fs`, `storage`, and `log`.
+  - `"main"` — runs in the Electron main process. Has access to `ipc.handle`, `fs`, `storage`, `log`, and `codex`.
+  - `"both"` — `start(api)` is called once per process. Use `api.process` to branch on renderer vs. main logic.
+</ParamField>
+
+<ParamField path="main" type="string">
+  Path to the entry file, relative to the tweak folder. Defaults to `index.js`, then `index.mjs`, then `index.cjs` (first one found). Set this if your entry file has a non-default name or lives in a subdirectory.
+</ParamField>
+
+<ParamField path="mcp" type="object">
+  Optional MCP server exposed by this tweak. When present and the tweak is enabled, Codex++ syncs this configuration into Codex's MCP config so the server's tools appear in Codex chat. See [Expose MCP tools from a tweak](/tweaks/mcp-integration) for full details.
+</ParamField>
+
+<ParamField path="permissions" type="string[]">
+  Declared capability list shown to users in the Tweak Manager before they enable a tweak. The accepted values are:
+
+  | Value | What it signals |
+  |---|---|
+  | `"ipc"` | Sends or handles IPC messages |
+  | `"filesystem"` | Reads or writes files in the tweak data dir |
+  | `"network"` | Makes outbound network requests |
+  | `"settings"` | Registers sections or pages in Codex settings |
+  | `"codex.windows"` | Creates native Codex windows |
+  | `"codex.views"` | Creates embedded BrowserViews |
+
+  Permissions are advisory today — the runtime does not enforce them — but declaring them accurately builds trust with users.
+</ParamField>
+
+## TweakAuthor object
+
+When `author` is an object rather than a string, it must follow this shape:
+
+```ts
+interface TweakAuthor {
+  name: string;    // required — display name
+  url?: string;    // optional — makes name a link
+  email?: string;  // optional — contact address
+}
+```
+
+## Complete example
+
+A manifest with every optional field set:
+
+```json manifest.json
+{
+  "id": "com.example.my-tweak",
+  "name": "My Tweak",
+  "version": "1.0.0",
+  "githubRepo": "example/my-tweak",
+  "description": "Adds a custom keybind panel and exposes a grep tool over MCP.",
+  "author": {
+    "name": "Example Author",
+    "url": "https://github.com/example",
+    "email": "author@example.com"
+  },
+  "homepage": "https://github.com/example/my-tweak",
+  "iconUrl": "./icon.png",
+  "tags": ["ui", "shortcut", "mcp"],
+  "minRuntime": "0.2.0",
+  "scope": "both",
+  "main": "dist/index.js",
+  "mcp": {
+    "command": "node",
+    "args": ["./mcp-server.js"],
+    "env": {
+      "LOG_LEVEL": "info"
+    }
+  },
+  "permissions": ["ipc", "filesystem", "settings", "codex.windows"]
+}
+```
+
+## Validation
+
+The SDK exports a `validateTweakManifest()` function you can call programmatically:
+
+```ts
+import { validateTweakManifest } from "@codex-plusplus/sdk";
+
+const result = validateTweakManifest(JSON.parse(source));
+
+if (!result.ok) {
+  for (const err of result.errors) {
+    console.error(`${err.path}: ${err.message}`);
+  }
+}
+
+for (const warn of result.warnings) {
+  console.warn(`${warn.path}: ${warn.message}`);
+}
+```
+
+The CLI also exposes a `validate-tweak` command for quick checks from a terminal:
+
+```sh
+codexplusplus validate-tweak ./my-tweak
+```

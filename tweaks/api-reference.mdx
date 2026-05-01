@@ -1,0 +1,358 @@
+---
+title: "Tweak API reference"
+description: "Complete reference for the TweakApi object passed to start(), covering settings, react, ipc, storage, fs, log, and the main-only codex namespace."
+---
+
+When the runtime calls your tweak's `start(api)`, it passes a `TweakApi` object whose shape depends on which process your tweak is running in. Renderer tweaks receive `settings` and `react`; main-process tweaks receive `codex` and a `handle` method on `ipc`. The `storage`, `fs`, `log`, `ipc`, `manifest`, and `process` fields are present in every scope. All types below are sourced directly from `@codex-plusplus/sdk`.
+
+<Note>
+  `api.settings` and `api.react` are `undefined` in the main process. `api.codex` is `undefined` in the renderer. Always guard access with a scope check or an `api.process` branch when writing `scope: "both"` tweaks.
+</Note>
+
+## Top-level fields
+
+```ts
+interface TweakApi {
+  manifest: Readonly<TweakManifest>;   // parsed manifest, read-only
+  storage:  TweakStorage;
+  log:      TweakLogger;
+  process:  "renderer" | "main";
+
+  settings?: SettingsApi;   // renderer only
+  react?:    ReactApi;      // renderer only
+  ipc:       TweakIpc;
+  fs:        TweakFs;
+  codex?:    CodexApi;      // main only
+}
+```
+
+---
+
+## `api.settings` — renderer only
+
+Register UI in Codex's **Settings → Tweaks** panel.
+
+```ts
+interface SettingsApi {
+  register(section: SettingsSection): SettingsHandle;
+  registerPage(page: SettingsPage): SettingsHandle;
+}
+```
+
+Both methods return a `SettingsHandle` with a single `unregister()` method you can call from `stop()` to remove the entry cleanly.
+
+### `register(section)`
+
+Adds a collapsible section row beneath your tweak's card in the Tweaks page. Use this for small per-tweak controls.
+
+```ts
+interface SettingsSection {
+  id: string;
+  title: string;
+  description?: string;
+  render(root: HTMLElement): void | (() => void);
+}
+```
+
+`render` receives the container element. Return a teardown function from `render` if you need to clean up when the section unmounts, or return nothing.
+
+```js
+const handle = api.settings.register({
+  id: "general",
+  title: "My Tweak",
+  description: "Configure how the thing behaves.",
+  render(root) {
+    root.innerHTML = "<p>Hello from my tweak!</p>";
+    return () => { root.innerHTML = ""; };
+  },
+});
+
+// in stop():
+handle.unregister();
+```
+
+### `registerPage(page)`
+
+Registers a dedicated full-page entry in the Codex sidebar under a **TWEAKS** group. Use this when your settings are too large for a single row.
+
+```ts
+interface SettingsPage {
+  id: string;
+  title: string;
+  description?: string;
+  iconSvg?: string;   // 20×20 currentColor SVG markup
+  render(root: HTMLElement): void | (() => void);
+}
+```
+
+`iconSvg` should be raw SVG markup (not a URL). If omitted, the tweak's manifest icon or initial avatar is used.
+
+```js
+api.settings.registerPage({
+  id: "main-page",
+  title: "My Tweak Settings",
+  description: "All configuration options.",
+  iconSvg: '<svg viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="10" cy="10" r="8" stroke="currentColor" stroke-width="1.5"/></svg>',
+  render(root) {
+    root.innerHTML = "<h2>Settings</h2>";
+  },
+});
+```
+
+---
+
+## `api.react` — renderer only
+
+Utilities for reading Codex's live React tree. These do not give you a React reference — render your own UI with vanilla DOM or a self-bundled framework.
+
+```ts
+interface ReactApi {
+  getFiber(node: Element): ReactFiberNode | null;
+  findOwnerByName(node: Element, name: string): ReactFiberNode | null;
+  waitForElement(selector: string, timeoutMs?: number): Promise<Element>;
+}
+```
+
+### `getFiber(node)`
+
+Walks from a DOM node into Codex's React fiber tree. Returns `null` if the node is not part of Codex's React tree.
+
+```ts
+interface ReactFiberNode {
+  type:           unknown;
+  stateNode:      unknown;
+  memoizedProps:  Record<string, unknown> | null;
+  memoizedState:  unknown;
+  return:         ReactFiberNode | null;
+  child:          ReactFiberNode | null;
+  sibling:        ReactFiberNode | null;
+}
+```
+
+```js
+const node = document.querySelector("[data-testid='message-row']");
+const fiber = api.react.getFiber(node);
+console.log(fiber?.memoizedProps);
+```
+
+### `findOwnerByName(node, name)`
+
+Walks up the fiber tree from `node` and returns the first fiber whose component `type.name` or `type.displayName` matches `name`. Useful for locating a specific component instance when you only have a child DOM node.
+
+```js
+const card = api.react.findOwnerByName(node, "MessageCard");
+console.log(card?.memoizedProps?.conversationId);
+```
+
+### `waitForElement(selector, timeoutMs?)`
+
+Returns a promise that resolves when a DOM element matching `selector` exists. Polls with a `MutationObserver` internally. Rejects if the element does not appear within `timeoutMs` (default: no timeout).
+
+```js
+const composer = await api.react.waitForElement("[data-testid='composer']");
+composer.style.outline = "2px solid hotpink";
+```
+
+---
+
+## `api.ipc` — all scopes
+
+Cross-process IPC scoped to your tweak's id. All channel names are automatically prefixed with `codexpp:<id>:` so there are no collisions between tweaks.
+
+```ts
+interface TweakIpc {
+  on(channel: string, handler: (...args: unknown[]) => void): () => void;
+  send(channel: string, ...args: unknown[]): void;
+  invoke<T = unknown>(channel: string, ...args: unknown[]): Promise<T>;
+  handle?(channel: string, handler: (...args: unknown[]) => unknown): void; // main only
+}
+```
+
+<Tabs>
+  <Tab title="Renderer">
+```js
+// Listen for events pushed from main
+const off = api.ipc.on("status-update", (status) => {
+  console.log("status:", status);
+});
+
+// Fire-and-forget to main
+api.ipc.send("log-event", { type: "click" });
+
+// Round-trip: wait for main's return value
+const result = await api.ipc.invoke("compute", { input: 42 });
+```
+  </Tab>
+  <Tab title="Main">
+```js
+// Register a handler for renderer invoke() calls
+api.ipc.handle("compute", ({ input }) => {
+  return input * 2;
+});
+```
+  </Tab>
+</Tabs>
+
+`on` returns a cleanup function. Call it from `stop()` to remove the listener:
+
+```js
+let offStatusUpdate;
+
+export default {
+  start(api) {
+    offStatusUpdate = api.ipc.on("status-update", handleStatus);
+  },
+  stop() {
+    offStatusUpdate?.();
+  },
+};
+```
+
+---
+
+## `api.storage` — all scopes
+
+Per-tweak namespaced key-value store. In the renderer, storage is backed by `localStorage`. In the main process, storage is currently in-memory (a future release will persist it to `<userRoot>/storage/<id>.json`).
+
+```ts
+interface TweakStorage {
+  get<T = unknown>(key: string, fallback?: T): T;
+  set(key: string, value: unknown): void;
+  delete(key: string): void;
+  all(): Record<string, unknown>;
+}
+```
+
+```js
+// Write a value
+api.storage.set("enabled", true);
+api.storage.set("theme", { mode: "dark", accent: "#3b82f6" });
+
+// Read with optional fallback
+const enabled = api.storage.get("enabled", false);
+const theme = api.storage.get("theme", { mode: "light" });
+
+// Delete a key
+api.storage.delete("theme");
+
+// Read everything
+const snapshot = api.storage.all();
+```
+
+---
+
+## `api.fs` — all scopes
+
+Filesystem helpers sandboxed to your tweak's private data directory at `<userRoot>/tweak-data/<id>/`. All paths passed to `read`, `write`, and `exists` are relative to this directory.
+
+```ts
+interface TweakFs {
+  dataDir: string;                                      // absolute path
+  read(relPath: string): Promise<string>;
+  write(relPath: string, contents: string): Promise<void>;
+  exists(relPath: string): Promise<boolean>;
+}
+```
+
+```js
+// Check and write a config file
+if (!(await api.fs.exists("config.json"))) {
+  await api.fs.write("config.json", JSON.stringify({ version: 1 }));
+}
+
+// Read it back
+const raw = await api.fs.read("config.json");
+const config = JSON.parse(raw);
+
+// Log the absolute path for debugging
+api.log.info("data dir:", api.fs.dataDir);
+```
+
+---
+
+## `api.log` — all scopes
+
+Per-tweak logger. Output is tagged with your tweak's id and written to the Codex++ log file as well as DevTools (renderer) or the main-process log. Filter DevTools console output by `[codex-plusplus]` to isolate your tweak's messages.
+
+```ts
+interface TweakLogger {
+  debug(...args: unknown[]): void;
+  info(...args: unknown[]): void;
+  warn(...args: unknown[]): void;
+  error(...args: unknown[]): void;
+}
+```
+
+```js
+api.log.debug("verbose detail", { payload });
+api.log.info("tweak started");
+api.log.warn("unexpected state", currentValue);
+api.log.error("failed to parse config", err);
+```
+
+---
+
+## `api.codex` — main only
+
+Native Codex integration points. These are `undefined` in the renderer process.
+
+```ts
+interface CodexApi {
+  createBrowserView(options: CodexCreateViewOptions): Promise<unknown>;
+  createWindow(options: CodexCreateWindowOptions): Promise<CodexWindowRef>;
+}
+```
+
+### `createWindow(options)`
+
+Creates a native Codex-registered window for an in-app route. The window is registered with Codex's host/app-server context, so routes like `/local/<conversation-id>` render the native chat UI.
+
+```ts
+interface CodexCreateWindowOptions {
+  route:           string;   // absolute Codex route, e.g. "/local/abc123" or "/"
+  hostId?:         string;   // defaults to "local"
+  show?:           boolean;  // defaults to true
+  appearance?:     string;   // native Codex window appearance, defaults to "secondary"
+  parentWindowId?: number;   // defaults to the focused window when available
+  bounds?: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  };
+}
+
+interface CodexWindowRef {
+  windowId:      number;
+  webContentsId: number;
+}
+```
+
+```js
+const ref = await api.codex.createWindow({
+  route: "/local/my-conversation-id",
+  show: true,
+  bounds: { x: 100, y: 100, width: 800, height: 600 },
+});
+
+api.log.info("opened window", ref.windowId);
+```
+
+### `createBrowserView(options)`
+
+Creates an embedded `BrowserView` registered with Codex's host context. The return value is Electron's `BrowserView` instance typed as `unknown` so renderer-only bundles do not need Electron type definitions.
+
+```ts
+interface CodexCreateViewOptions {
+  route:       string;   // absolute Codex route
+  hostId?:     string;   // defaults to "local"
+  appearance?: string;   // native Codex appearance token
+}
+```
+
+```js
+const view = await api.codex.createBrowserView({
+  route: "/",
+  appearance: "secondary",
+});
+```

@@ -1,0 +1,95 @@
+{
+  "projectType": "cli-tool",
+  "projectName": "Codex++",
+  "projectDescription": "A tweak system for the Codex desktop app that lets you inject custom features, fix UI bugs, and add a tweak manager without rebuilding the app.",
+  "theme": "aspen",
+  "primaryColor": "#848c8e",
+  "lightColor": "#11161e",
+  "darkColor": "#cfd0d2",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "installation",
+              "quickstart"
+            ]
+          },
+          {
+            "group": "CLI Reference",
+            "pages": [
+              "cli/install",
+              "cli/repair-and-update",
+              "cli/tweak-commands",
+              "cli/diagnostics"
+            ]
+          },
+          {
+            "group": "Writing Tweaks",
+            "pages": [
+              "tweaks/overview",
+              "tweaks/manifest",
+              "tweaks/api-reference",
+              "tweaks/patterns",
+              "tweaks/mcp-integration"
+            ]
+          },
+          {
+            "group": "Architecture",
+            "pages": [
+              "architecture/how-it-works",
+              "architecture/update-handling"
+            ]
+          },
+          {
+            "group": "Help",
+            "pages": [
+              "troubleshooting",
+              "security",
+              "changelog"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "One-command installer that patches Codex.app on macOS, Linux, and Windows",
+    "Hot-reloadable tweak system with ESM modules and start/stop lifecycle",
+    "Built-in Tweak Manager injected into Codex Settings UI",
+    "Auto-repair watcher that re-patches Codex after app updates",
+    "Per-tweak settings UI registration, sandboxed filesystem, and namespaced IPC",
+    "TypeScript SDK with full type definitions for tweak authors",
+    "MCP server integration — tweaks can expose tools to Codex chat",
+    "Daily update checks for installed tweaks via GitHub Releases"
+  ],
+  "publicApiSurface": [
+    "codexplusplus install",
+    "codexplusplus uninstall",
+    "codexplusplus repair",
+    "codexplusplus update",
+    "codexplusplus update-codex",
+    "codexplusplus status",
+    "codexplusplus doctor",
+    "codexplusplus create-tweak",
+    "codexplusplus validate-tweak",
+    "codexplusplus dev",
+    "codexplusplus safe-mode",
+    "defineTweak(tweak: Tweak): Tweak",
+    "validateTweakManifest(manifest: unknown): TweakManifestValidationResult",
+    "TweakApi.settings.register(section: SettingsSection)",
+    "TweakApi.settings.registerPage(page: SettingsPage)",
+    "TweakApi.react.getFiber(node: Element)",
+    "TweakApi.react.findOwnerByName(node: Element, name: string)",
+    "TweakApi.react.waitForElement(selector: string, timeoutMs?: number)",
+    "TweakApi.ipc.on / send / invoke / handle",
+    "TweakApi.storage.get / set / delete / all",
+    "TweakApi.fs.read / write / exists",
+    "TweakApi.codex.createWindow(options: CodexCreateWindowOptions)",
+    "TweakApi.codex.createBrowserView(options: CodexCreateViewOptions)"
+  ]
+}

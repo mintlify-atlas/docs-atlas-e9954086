@@ -1,0 +1,231 @@
+---
+title: "Tweak development CLI commands"
+description: "Scaffold tweaks with create-tweak, validate manifests with validate-tweak, link for live development with dev, and pause all tweaks with safe-mode."
+---
+
+Codex++ ships four CLI commands aimed at tweak authors. Use `create-tweak` to scaffold a new tweak directory with a valid manifest, entry point, and package scaffolding. Use `validate-tweak` to check a manifest and its entry file before installing. Use `dev` to symlink a local tweak into the active tweaks directory and watch for changes during development. Use `safe-mode` to temporarily disable all tweaks without deleting anything — useful when debugging whether a tweak is causing a problem.
+
+## create-tweak
+
+Scaffold a new local tweak directory.
+
+```sh
+codexplusplus create-tweak <target> [options]
+```
+
+`<target>` is the path to the directory to create. If the directory does not exist it is created. If it already exists it must be empty unless `--force` is passed.
+
+<ParamField path="--id" type="string">
+  Manifest `id` field in reverse-domain form, e.g. `com.you.my-tweak`. Defaults to `com.example.<slug>` derived from the directory name.
+</ParamField>
+
+<ParamField path="--name" type="string">
+  Human-readable tweak name used in the Settings UI. Defaults to a title-cased version of the directory slug.
+</ParamField>
+
+<ParamField path="--repo" type="string">
+  GitHub repository in `owner/repo` form. Stored in the manifest as `githubRepo` and used by Codex++ to check for updates. Defaults to `example/<slug>`.
+</ParamField>
+
+<ParamField path="--scope" type="string">
+  Which process the tweak runs in. Must be one of `renderer`, `main`, or `both`. Defaults to `both`. The generated `index.js` template and the `permissions` field in `manifest.json` match the chosen scope.
+</ParamField>
+
+<ParamField path="--force" type="boolean">
+  Write into an existing directory even if it is not empty. Without this flag the command exits with an error if the target contains any files.
+</ParamField>
+
+### What gets created
+
+Running `create-tweak ./my-tweak --id com.you.my-tweak --repo you/my-tweak` produces:
+
+```
+my-tweak/
+├── manifest.json     # tweak manifest
+├── index.js          # entry point template (scope-specific)
+├── package.json      # npm scaffolding with validate script
+└── README.md         # basic readme
+```
+
+The generated `package.json` includes a `validate` script that runs `codexplusplus validate-tweak .` so you can check your manifest from your usual npm tooling.
+
+### Example
+
+```sh
+codexplusplus create-tweak ./my-tweak \
+  --id com.you.my-tweak \
+  --name "My Tweak" \
+  --repo you/my-tweak \
+  --scope renderer
+```
+
+---
+
+## validate-tweak
+
+Validate a tweak manifest and its entry point.
+
+```sh
+codexplusplus validate-tweak [target]
+```
+
+`[target]` is a path to a tweak directory or directly to a `manifest.json` file. Defaults to `.` (the current directory).
+
+`validate-tweak` has no flags. It reads `manifest.json`, runs the SDK's schema validation, and verifies that the entry file referenced by `manifest.main` (or a default `index.js` / `index.cjs` / `index.mjs`) exists on disk. Errors are printed with field paths; warnings are printed separately. The process exits with code 1 if any errors are found.
+
+### Example
+
+<CodeGroup>
+
+```sh Validate the current directory
+codexplusplus validate-tweak
+```
+
+```sh Validate a specific path
+codexplusplus validate-tweak ./my-tweak
+```
+
+```sh Validate by manifest path
+codexplusplus validate-tweak ./my-tweak/manifest.json
+```
+
+</CodeGroup>
+
+---
+
+## dev
+
+Link a tweak into the Codex++ tweaks directory for local development.
+
+```sh
+codexplusplus dev [target] [options]
+```
+
+`[target]` is the path to a local tweak directory. Defaults to `.`. The command reads the manifest, validates it, creates a symlink from the tweaks directory to your source folder, and then watches for file changes. Each time a source file changes, it re-validates the manifest and touches a `.codexpp-dev-reload` marker that signals the runtime to hot-reload the tweak.
+
+<ParamField path="--name" type="string">
+  Name to use for the symlink inside the tweaks directory. Defaults to the manifest `id` field.
+</ParamField>
+
+<ParamField path="--replace" type="boolean">
+  Replace an existing symlink at the same name in the tweaks directory. Without this flag the command exits with an error if a symlink already points to a different source directory.
+</ParamField>
+
+<ParamField path="--watch / --no-watch" type="boolean" default="true">
+  Watch source files for changes after linking. Pass `--no-watch` to create the symlink once and exit without entering watch mode. Useful in CI or when you only need to install the link.
+</ParamField>
+
+### Example
+
+<CodeGroup>
+
+```sh Link and watch the current directory
+codexplusplus dev
+```
+
+```sh Link a named subdirectory and watch
+codexplusplus dev ./my-tweak
+```
+
+```sh Link once without watching
+codexplusplus dev ./my-tweak --no-watch
+```
+
+```sh Replace an existing link
+codexplusplus dev ./my-tweak --replace
+```
+
+</CodeGroup>
+
+<Note>
+  The symlink uses a directory junction on Windows and a standard `dir` symlink on macOS and Linux. The runtime watches the tweaks directory for changes and reloads when `.codexpp-dev-reload` is updated.
+</Note>
+
+---
+
+## safe-mode
+
+Temporarily disable all tweaks without deleting them.
+
+```sh
+codexplusplus safe-mode [options]
+```
+
+Safe mode sets a `safeMode: true` flag in `config.json`. The runtime reads this flag at startup and skips loading every tweak, regardless of individual tweak enabled/disabled settings. Turning safe mode off restores per-tweak flags as they were; nothing is deleted.
+
+<ParamField path="--on" type="boolean">
+  Enable safe mode. This is the default action if no flag is passed.
+</ParamField>
+
+<ParamField path="--off" type="boolean">
+  Disable safe mode and restore normal tweak loading.
+</ParamField>
+
+<ParamField path="--status" type="boolean">
+  Print the current safe mode state without changing it.
+</ParamField>
+
+<Warning>
+  Only one of `--on`, `--off`, and `--status` may be passed at a time. Passing more than one exits with an error.
+</Warning>
+
+### When to use safe mode
+
+Safe mode is useful when you want to confirm whether a tweak is causing a crash, UI regression, or unexpected Codex behavior. Enable safe mode, relaunch Codex, and check whether the issue persists. If it disappears, the problem is in one of your tweaks; disable safe mode, re-enable tweaks one at a time to narrow it down.
+
+<Tip>
+  If Codex is already running when you toggle safe mode, use **Force Reload** from the Codex++ settings panel or restart Codex entirely for the change to take effect.
+</Tip>
+
+### Example
+
+<CodeGroup>
+
+```sh Enable safe mode
+codexplusplus safe-mode
+```
+
+```sh Enable safe mode explicitly
+codexplusplus safe-mode --on
+```
+
+```sh Disable safe mode
+codexplusplus safe-mode --off
+```
+
+```sh Check current status
+codexplusplus safe-mode --status
+```
+
+</CodeGroup>
+
+---
+
+## Recommended workflow
+
+<Steps>
+  <Step title="Scaffold">
+    Run `create-tweak` to generate the directory structure and starter code.
+
+    ```sh
+    codexplusplus create-tweak ./my-tweak --id com.you.my-tweak --repo you/my-tweak
+    ```
+  </Step>
+  <Step title="Validate">
+    Run `validate-tweak` to catch manifest errors before linking.
+
+    ```sh
+    codexplusplus validate-tweak ./my-tweak
+    ```
+  </Step>
+  <Step title="Link for development">
+    Run `dev` to symlink into the active tweaks directory and start the file watcher.
+
+    ```sh
+    codexplusplus dev ./my-tweak
+    ```
+  </Step>
+  <Step title="Iterate">
+    Edit your source files. The watcher re-validates and signals the runtime to reload on each save.
+  </Step>
+</Steps>

@@ -1,0 +1,103 @@
+---
+title: "Expose MCP tools from a tweak"
+description: "Add an mcp field to your tweak manifest to register an MCP server. Codex++ syncs the config automatically so the server's tools appear in Codex chat."
+---
+
+Codex supports the [Model Context Protocol (MCP)](https://modelcontextprotocol.io), which lets external processes expose callable tools to the chat UI. Codex++ extends this by letting tweaks declare their own MCP server directly in `manifest.json`. When you add an `mcp` field and the tweak is enabled, Codex++ automatically syncs the server configuration into Codex's MCP config — no manual setup required.
+
+## How it works
+
+When Codex++ loads an enabled tweak that has an `mcp` field, it registers the server with Codex's MCP subsystem using the `command`, `args`, and `env` values from the manifest. Codex then starts the server process and lists its tools in the chat tool picker alongside built-in capabilities.
+
+The sync only happens for **enabled** tweaks. If you disable a tweak in the Tweak Manager, its MCP server is removed from Codex's config until you re-enable it.
+
+## The `mcp` manifest field
+
+```ts
+interface TweakMcpServer {
+  command: string;           // required — executable to launch
+  args?:   string[];         // optional — command-line arguments
+  env?:    Record<string, string>; // optional — environment variables
+}
+```
+
+<ParamField path="mcp.command" type="string" required>
+  The executable used to start the MCP server. For a Node.js server this is typically `"node"`. Use `"python"` or `"python3"` for Python servers, or provide an absolute path to a custom binary.
+</ParamField>
+
+<ParamField path="mcp.args" type="string[]">
+  Arguments passed to `command`. File paths that are relative (do not start with `/` or a drive letter) are resolved against the tweak's folder at sync time, so you can reference bundled scripts without knowing the absolute install path.
+</ParamField>
+
+<ParamField path="mcp.env" type="object">
+  Key-value pairs merged into the MCP server process's environment. Use this to pass API keys, log levels, or configuration flags without hard-coding them.
+</ParamField>
+
+## Example
+
+The following manifest registers a Node.js MCP server that lives in the tweak folder as `mcp-server.js`:
+
+```json manifest.json
+{
+  "id": "com.example.grep-tools",
+  "name": "Grep Tools",
+  "version": "1.0.0",
+  "githubRepo": "example/grep-tools",
+  "description": "Exposes grep and ripgrep as MCP tools in Codex chat.",
+  "scope": "main",
+  "permissions": ["ipc", "filesystem"],
+  "mcp": {
+    "command": "node",
+    "args": ["./mcp-server.js"],
+    "env": {
+      "LOG_LEVEL": "info",
+      "MAX_RESULTS": "200"
+    }
+  }
+}
+```
+
+Because `./mcp-server.js` is a relative path, Codex++ resolves it to an absolute path pointing inside the tweak folder before writing it to Codex's MCP config.
+
+## Relative file paths in `args`
+
+Any argument in `args` that looks like a relative file path is resolved against the tweak's directory. This means:
+
+- `"./mcp-server.js"` → `/path/to/tweaks/grep-tools/mcp-server.js`
+- `"./bin/server"` → `/path/to/tweaks/grep-tools/bin/server`
+- `"node_modules/.bin/my-server"` → resolved relative to tweak dir
+
+Absolute paths and non-path strings (flags like `"--port"`, plain strings like `"stdio"`) are passed through unchanged.
+
+## Environment variables
+
+Values in `env` are merged on top of the server process's inherited environment. You can use this to:
+
+- Pass secrets without embedding them in the manifest (reference them from a config file your tweak reads at start time and passes via IPC to the main process)
+- Set runtime flags like `NODE_ENV`, log levels, or feature toggles
+- Override PATH entries for the server process
+
+```json
+"env": {
+  "NODE_ENV": "production",
+  "LOG_LEVEL": "warn"
+}
+```
+
+<Warning>
+  Do not put secrets directly in `manifest.json` — the file is readable by anyone with filesystem access. Instead, read secrets from `api.storage` or `api.fs` in your tweak's `start()` and pass them to the MCP server process through a side channel like a local socket or a temp file with restricted permissions.
+</Warning>
+
+## MCP config sync timing
+
+Codex++ syncs the MCP config when:
+
+1. The app launches and loads an enabled tweak that has an `mcp` field.
+2. The user enables a tweak in the Tweak Manager.
+
+The sync is removed when:
+
+1. The user disables the tweak in the Tweak Manager.
+2. The app shuts down and the tweak is disabled.
+
+If you update the `mcp` field in your manifest, restart Codex (or disable and re-enable the tweak) to pick up the new config.

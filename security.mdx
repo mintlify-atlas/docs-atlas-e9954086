@@ -1,0 +1,85 @@
+---
+title: "Security model and reporting for Codex++"
+description: "How Codex++ patches Codex.app and reverses it, the advisory tweak update policy, per-tweak sandbox boundaries, known limitations, and vulnerability reporting."
+---
+
+Codex++ modifies a local app bundle and loads third-party code at runtime, so understanding its security boundaries matters before you install it or distribute a tweak. This page covers how the patch is applied and reversed, what protections are in place for tweak updates, where the sandbox boundaries lie, and how to report a vulnerability responsibly.
+
+## How Codex++ patches the app
+
+The installer makes three targeted changes to your local `Codex.app`:
+
+1. **Asar entry replacement** — `app.asar`'s `package.json#main` is redirected to a small `codex-plusplus-loader.cjs` stub injected into the archive. The original Codex entry is preserved and still runs after the loader initialises.
+2. **Integrity hash update** — The `ElectronAsarIntegrity` hash in `Info.plist` is recomputed to match the patched asar. The `EnableEmbeddedAsarIntegrityValidation` Electron fuse is also flipped off as a belt-and-suspenders measure.
+3. **Ad-hoc re-sign** — On macOS, the app is re-signed with `codesign --force --deep --sign -`. This is a local-only, reversible operation. Gatekeeper accepts ad-hoc signatures for apps the user has already approved.
+
+<Note>
+  Codex++ never touches SIP (System Integrity Protection), hardened runtime settings, or any kernel-level protection. If you need to revert the patch entirely, run `codexplusplus uninstall` to restore the original backed-up files.
+</Note>
+
+## Tweak update policy
+
+Tweaks are local code. Codex++ checks GitHub Releases for each installed tweak at most once per day and displays **Update Available** in Settings when a newer semver release exists. That is the full extent of automatic tweak activity.
+
+<Warning>
+  Codex++ never downloads, installs, or replaces tweak code automatically. Every tweak update requires manual action by the user.
+</Warning>
+
+Before updating a tweak, review:
+
+- The release notes and diff on the GitHub release page
+- The changed files in the repository
+- Repository ownership and any transfer history
+- Any new `permissions` fields or network behavior declared in the updated manifest
+
+The manager links directly to the GitHub release so you can open it in a browser before making changes locally.
+
+## The `githubRepo` requirement
+
+Every tweak `manifest.json` must declare a `githubRepo` field in `owner/repo` form. This field is required — not optional — because it is the only source from which update metadata is fetched. There is no mechanism for tweaks to specify an alternative update source, and there is no path in the runtime that auto-downloads or auto-installs tweak code regardless of the declared repository.
+
+The main process fetches only release metadata (version string, release URL) and caches it in `state.json`. The renderer receives only that cached metadata and can open the GitHub release page for review. No binary or source content is downloaded through this path.
+
+## Tweak sandbox
+
+Tweaks run with the following isolation boundaries:
+
+- **Per-tweak data directory** — each tweak gets its own filesystem sandbox at `<user-data-dir>/tweak-data/<tweak-id>/`. Tweaks cannot read or write another tweak's data directory through the SDK.
+- **Namespaced IPC channels** — IPC between renderer tweaks and main-process tweaks is routed through channels namespaced to the tweak ID, preventing accidental or intentional cross-tweak message injection.
+
+Renderer-scoped tweaks run in the preload context and can modify the Codex UI. Main-process-scoped tweaks can use the main-process API exposed by Codex++. Install only tweaks from sources you trust.
+
+## Tweak permissions field
+
+Tweak manifests can declare a `permissions` field listing the capabilities the tweak requires. This is advisory metadata — it is surfaced in the Settings UI so users can review what a tweak claims to need before enabling it. Codex++ does not currently enforce permissions at runtime; it is intended as a disclosure mechanism and will be tightened in future releases.
+
+## What is not protected against
+
+The following failure modes are known and not currently mitigated:
+
+- **A Codex update that changes the asar layout.** If Codex ever ships a build that doesn't load through Electron's normal asar path, the loader injection strategy would need to be replaced. The installer reads `package.json#main` dynamically, so simple entry-point renames are handled, but structural changes to the bundle format are not.
+- **A Codex update that changes the Settings DOM enough that heuristics fail.** The Settings injector depends on stable Radix attributes (`[role="dialog"]`, `[role="tablist"]`). If Codex changes these, the Tweaks tab stops appearing. Tweaks still load; their settings panels simply have no UI surface to attach to until the heuristics are updated.
+- **Targeted anti-tamper.** Codex does not currently appear to perform runtime integrity re-checks (TOCTOU). If it ever does, more invasive techniques would be required. This is a different threat model from the current one and is not addressed today.
+
+## Supported versions
+
+While the project is in alpha, only the latest released version receives security fixes. Update with:
+
+```sh
+codexplusplus update
+```
+
+## Reporting a vulnerability
+
+Report security issues **privately** to the repository maintainers. Do not open a public GitHub issue for suspected exploit paths.
+
+Your report should include:
+
+- The affected version or commit hash
+- Your platform and Codex app version
+- Step-by-step reproduction instructions
+- Impact assessment and any proof-of-concept details
+
+<Warning>
+  Public disclosure of an unpatched vulnerability puts all Codex++ users at risk. Please allow time for a fix to be prepared before sharing details publicly.
+</Warning>

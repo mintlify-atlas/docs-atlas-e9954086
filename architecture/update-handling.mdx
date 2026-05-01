@@ -1,0 +1,139 @@
+---
+title: "Automatic updates and repair in Codex++"
+description: "How the auto-repair watcher re-patches Codex after a Sparkle app update wipes the loader, and how Codex++ self-updates its runtime from GitHub releases."
+---
+
+Codex++ stays active across two separate kinds of update: Codex itself updating via Sparkle (which replaces `app.asar` and wipes the loader patch), and Codex++ releasing a new version of its own runtime. Both are handled by the same background watcher process installed at setup time, with no manual steps required under normal circumstances.
+
+## Codex app updates (Sparkle)
+
+### The problem
+
+Codex distributes updates through Sparkle, which replaces `Codex.app` on disk with a freshly downloaded copy. That new copy does not contain the Codex++ loader stub, so Codex launches without any of our modifications until the patch is re-applied.
+
+### The watcher
+
+During installation, Codex++ registers a background process appropriate for your OS:
+
+| OS | Mechanism | Trigger |
+|---|---|---|
+| macOS | launchd agent (`com.codexplusplus.watcher.plist`) | At login + when `app.asar` changes (via `WatchPaths`) + hourly |
+| Linux | systemd user units (`.service`, `.timer`, `.path`) | At boot + when `app.asar` changes (via `PathChanged`) + hourly |
+| Windows | Task Scheduler (`schtasks.exe`) | At logon + hourly |
+
+On macOS and Linux the watcher also uses filesystem events to detect the moment Sparkle replaces `app.asar`, so the re-patch typically happens within seconds of a Codex update completing.
+
+### Repair flow
+
+<Steps>
+  <Step title="Sparkle downloads a new Codex.app">
+    Sparkle replaces the app bundle on disk. The Codex++ loader stub is gone.
+  </Step>
+  <Step title="New app launches without Codex++">
+    Codex starts normally, without loading the runtime or any tweaks.
+  </Step>
+  <Step title="Watcher fires">
+    On macOS and Linux, the filesystem watcher detects the changed `app.asar` immediately. On Windows, the next logon or hourly trigger fires.
+  </Step>
+  <Step title="`repair --quiet` runs">
+    The watcher calls `codexplusplus repair --quiet` using the locally installed CLI at `~/.codex-plusplus/source/packages/installer/dist/cli.js`, so the repair does not depend on your system `PATH` or any package manager.
+
+    Before touching anything, `repair` waits for the new app bundle to fully settle on disk (file sizes and modification times stable across three consecutive polls, with a 2-second interval between them, up to a 2-minute timeout).
+  </Step>
+  <Step title="repair exits early or re-patches">
+    `repair` is idempotent. It compares the current `app.asar` header SHA-256 against `patchedAsarHash` stored in `state.json`:
+
+    - **Hash matches** — the patch is intact. Repair exits without modifying the app.
+    - **Hash differs** — Sparkle installed a new Codex version. Repair re-runs the full install patch against the new bundle, recomputes the hash, re-signs the app (macOS), and updates `state.json`.
+  </Step>
+</Steps>
+
+<Note>
+  If Codex is running when the watcher fires on macOS, repair prompts you to quit Codex before re-patching. If you decline, repair postpones itself and logs a warning. The next watcher trigger will retry.
+</Note>
+
+### macOS: safer Codex updates with `update-codex`
+
+Codex++ ad-hoc signs `Codex.app` after patching. Sparkle expects a Developer ID-signed app and may fail or behave unexpectedly if the signature doesn't match what it recorded. To update Codex safely on macOS:
+
+```sh
+codexplusplus update-codex
+```
+
+This command restores a Developer ID-signed copy of Codex.app from your backup so Sparkle's official updater can run cleanly. After Codex updates and restarts, the watcher automatically re-applies the Codex++ patch to the new version.
+
+### Checking watcher health
+
+```sh
+# macOS — check if the launch agent is loaded
+launchctl list | grep codexplusplus
+
+# macOS — view watcher logs
+cat ~/Library/Logs/codex-plusplus-watcher.log
+
+# Linux — check systemd unit status
+systemctl --user status codex-plusplus-watcher.service
+systemctl --user status codex-plusplus-watcher.timer
+systemctl --user status codex-plusplus-watcher.path
+
+# All platforms
+codexplusplus status
+codexplusplus doctor
+```
+
+<Warning>
+  If `codexplusplus doctor` reports that the watcher is not running, re-run `codexplusplus repair` once to reinstall it.
+</Warning>
+
+---
+
+## Codex++ self-updates
+
+### How self-updates work
+
+The same watcher that re-patches Codex after Sparkle updates also checks for new Codex++ releases hourly. It uses the locally installed CLI, so the self-update mechanism does not depend on Bun, npm, or any other package manager being on your system `PATH`.
+
+The update sequence is:
+
+1. The watcher runs `codexplusplus update --watcher --quiet`.
+2. The CLI fetches the latest GitHub release metadata and compares it against the running version.
+3. If a newer release is available, it downloads the release archive, rebuilds the local CLI and runtime, then calls `repair` to copy the refreshed runtime into `<user-data-dir>/runtime/`.
+4. User tweak folders (`<user-data-dir>/tweaks/`) are never modified.
+
+If the self-update step fails for any reason, the watcher falls back to `codexplusplus repair --quiet` to at least keep the app patch intact.
+
+### Disabling automatic self-updates
+
+You can turn off runtime auto-updates from **Settings → Codex Plus Plus → Config**. The preference is stored in `<user-data-dir>/config.json`:
+
+```json
+{
+  "codexPlusPlus": {
+    "autoUpdate": false
+  }
+}
+```
+
+<Note>
+  Disabling auto-update only prevents intact-app runtime refreshes. If Sparkle replaces `app.asar`, the watcher still re-patches Codex regardless of this setting — otherwise Codex++ would stop working entirely after every Codex update.
+</Note>
+
+### Manual self-update
+
+To update Codex++ at any time without waiting for the hourly watcher:
+
+```sh
+codexplusplus update
+```
+
+This downloads the latest GitHub release, rebuilds the local CLI and runtime, and runs `repair`.
+
+### Targeting the development branch
+
+```sh
+codexplusplus update --ref main
+```
+
+<Warning>
+  Only use `--ref main` when you intentionally want the current development branch rather than a stable release. The `main` branch may contain incomplete features or breaking changes.
+</Warning>

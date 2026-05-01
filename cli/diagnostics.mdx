@@ -1,0 +1,147 @@
+---
+title: "Diagnose Codex++ with status and doctor"
+description: "Use status to inspect patch state, paths, and installed version, and doctor to check signature validity, fuse settings, asar integrity, and file permissions."
+---
+
+Two commands help you understand the current state of your Codex++ installation. `status` gives you a quick snapshot of paths, versions, and install metadata. `doctor` runs a structured set of checks and reports each one as passing, warning, or failing — useful for diagnosing why tweaks are not loading or why Codex behaves unexpectedly after an update.
+
+## status
+
+Show patch status, paths, and installed version.
+
+```sh
+codexplusplus status
+```
+
+`status` takes no flags. It reads the state file written by `install` and compares it against the live `app.asar` on disk to detect drift.
+
+### What status shows
+
+**User directory section** — always shown:
+
+| Field | Description |
+|---|---|
+| `user dir` | Root of the Codex++ user data directory (`~/Library/Application Support/codex-plusplus/` on macOS) |
+| `tweaks dir` | Where installed tweaks live |
+| `log dir` | Where Codex++ writes its log files |
+| `safe mode` | Whether safe mode is currently enabled |
+
+**Install section** — shown when Codex++ is installed:
+
+| Field | Description |
+|---|---|
+| `installed` | ISO timestamp of the original install |
+| `version` | Codex++ version that performed the install |
+| `app root` | Path to the Codex.app bundle |
+| `codex ver` | Codex version at install time |
+| `channel` | Codex release channel (e.g. stable, beta) |
+| `bundle id` | CFBundleIdentifier of the Codex app |
+| `fuse flipped` | Whether the asar integrity fuse was disabled |
+| `resigned` | Whether the app was re-signed ad-hoc |
+| `watcher` | Type of watcher installed (launch agent, login item, or none) |
+
+**Current app section** — shows the live values from `Codex.app` on disk:
+
+| Field | Description |
+|---|---|
+| `codex ver` | Codex version currently installed |
+| `update mode` | Shown when `update-codex` is active |
+
+**Integrity section** — compares hashes:
+
+| Field | Description |
+|---|---|
+| `current asar` | SHA-256 prefix of the current `app.asar` header. Shows `(matches patched)` in green or `(drift!)` in red |
+| `plist hash` | The `ElectronAsarIntegrity` hash in `Info.plist`. Shows `OK` or `mismatch` |
+| `asar fuse` | Current value of the `EnableEmbeddedAsarIntegrityValidation` fuse |
+
+### When to run status
+
+- After install, to confirm paths and verify the patch is intact.
+- When tweaks are not appearing in Codex, to check whether the patch has drifted.
+- Before filing a bug report — `status` output gives maintainers the context they need.
+
+### Example output
+
+```
+codex-plusplus status
+  user dir:     /Users/you/Library/Application Support/codex-plusplus
+  tweaks dir:   /Users/you/Library/Application Support/codex-plusplus/tweaks
+  log dir:      /Users/you/Library/Application Support/codex-plusplus/log
+  safe mode:    disabled
+
+install
+  installed:    2026-04-01T12:00:00.000Z
+  version:      0.2.1
+  app root:     /Applications/Codex.app
+  codex ver:    1.4.0
+  fuse flipped: true
+  resigned:     true
+  watcher:      launchagent
+
+current app
+  codex ver:    1.4.0
+
+integrity
+  current asar: 3a9f1bc2e04d5f18…  (matches patched)
+  plist hash:   3a9f1bc2e04d5f18…  OK
+  asar fuse:    0
+```
+
+---
+
+## doctor
+
+Diagnose common issues with signature, fuses, asar integrity, and file permissions.
+
+```sh
+codexplusplus doctor
+```
+
+`doctor` takes no flags. It runs a series of named checks and prints each one with a green `✓`, yellow `!` (warning), or red `✗` (failure). The process exits with code 1 if any checks fail.
+
+### What doctor checks
+
+| Check | What it verifies |
+|---|---|
+| `user dir writable` | The Codex++ user data directory can be written to |
+| `installed` | A state file exists; if not, reports that `install` has not been run |
+| `Codex.app present` | `Codex.app` exists at the path recorded during install |
+| `asar header hash` | The current `app.asar` hash matches the patched hash. If it matches the _original_ hash instead, the output says `run codex-plusplus repair` |
+| `code signature` | (macOS only) `Codex.app` carries a valid ad-hoc signature |
+| `runtime dir` | The runtime directory exists in the user data directory |
+| `tweaks dir` | The tweaks directory exists |
+| `log dir` | The log directory exists |
+
+### When to run doctor
+
+- When tweaks do not appear in Codex after install.
+- When `status` shows a hash mismatch.
+- After a Codex update to confirm whether `repair` is needed.
+- When Codex fails to launch and you suspect a signature issue.
+
+<Tip>
+  Run `doctor` before running `repair` to confirm what is wrong. If the asar hash matches the original, `repair` will fix it. If the signature is invalid and the hash still matches the patched value, the app may need to be re-signed manually.
+</Tip>
+
+### Example output
+
+```
+codex-plusplus doctor
+
+  ✓ user dir writable         /Users/you/Library/Application Support/codex-plusplus
+  ✓ Codex.app present         /Applications/Codex.app
+  ! asar header hash          matches ORIGINAL — Codex updated; run `codex-plusplus repair`
+  ✓ code signature            valid (ad-hoc)
+  ✓ runtime dir               /Users/you/Library/Application Support/codex-plusplus/runtime
+  ✓ tweaks dir                /Users/you/Library/Application Support/codex-plusplus/tweaks
+  ✓ log dir                   /Users/you/Library/Application Support/codex-plusplus/log
+
+1 check(s) failed.
+```
+
+In this example, the asar hash matches the _original_ (pre-patch) file, which means Codex updated and replaced the patched archive. Running `codexplusplus repair` resolves it.
+
+---
+
+For help with specific failure scenarios, see the [troubleshooting](/troubleshooting) page.

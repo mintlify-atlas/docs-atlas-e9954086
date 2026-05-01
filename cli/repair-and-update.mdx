@@ -1,0 +1,167 @@
+---
+title: "Repair and update Codex++ from the CLI"
+description: "Use repair to re-apply the patch after a Codex update, update to upgrade Codex++ itself, and update-codex to safely run official Codex updates on macOS."
+---
+
+Three commands keep Codex++ running after software changes. Run `repair` after Codex updates its own app bundle and overwrites the patch. Run `update` (or its alias `self-update`) to upgrade Codex++ itself to a newer release. Run `update-codex` on macOS when you want to let the official Sparkle updater install a new version of Codex without fighting the ad-hoc signature. Each command has a distinct purpose — choosing the right one avoids unnecessary work and prevents conflicts with the Sparkle update mechanism.
+
+## repair
+
+Re-apply the Codex++ patch after Codex updates itself.
+
+```sh
+codexplusplus repair [options]
+```
+
+When Codex auto-updates via Sparkle, the new `app.asar` replaces the patched one and the Codex++ loader is no longer present. `repair` detects this by comparing the current asar header hash against the recorded patched hash, then reruns the install pipeline (backup → patch → hash update → fuse flip → resign → watcher refresh) using the options recorded from the original install.
+
+<ParamField path="--app" type="string">
+  Path to `Codex.app` or its install directory. Falls back to the path recorded in install state if omitted.
+</ParamField>
+
+<ParamField path="--quiet" type="boolean">
+  Suppress non-error output. The watcher runs `repair --quiet` automatically so it does not produce visible output.
+</ParamField>
+
+<ParamField path="--force" type="boolean">
+  Re-apply the patch even if the current asar hash already matches the patched hash. Useful when you suspect a partial patch or want to re-stage the runtime.
+</ParamField>
+
+### When to run repair
+
+- After a Codex update that was not caught by the watcher.
+- After manually replacing files inside `Codex.app`.
+- When `doctor` reports that the asar hash matches the original rather than the patched hash.
+- When `status` shows hash drift.
+
+<Tip>
+  You normally do not need to run `repair` manually. The watcher launch agent detects Codex updates and runs it for you within seconds of the app restarting.
+</Tip>
+
+### Example
+
+```sh
+codexplusplus repair
+```
+
+```sh
+# Force a full re-patch even if it looks intact
+codexplusplus repair --force
+```
+
+---
+
+## update
+
+Download the latest Codex++ release from GitHub, rebuild it, and re-apply the patch.
+
+```sh
+codexplusplus update [options]
+```
+
+`self-update` is an exact alias for `update`; both commands run the same code.
+
+```sh
+codexplusplus self-update [options]
+```
+
+<ParamField path="--repo" type="string" default="b-nnett/codex-plusplus">
+  GitHub repository to download in `owner/repo` form. Override this if you maintain a fork.
+</ParamField>
+
+<ParamField path="--ref" type="string">
+  Git ref (tag, branch, or commit SHA) to download. Defaults to the latest published GitHub release. Passing a branch name such as `main` downloads the current development tip instead.
+</ParamField>
+
+<ParamField path="--repair" type="boolean" default="true">
+  Run `repair` after a successful update to push the new runtime into the live app bundle. Pass `--no-repair` if you want to stage the source and build only.
+</ParamField>
+
+<ParamField path="--quiet" type="boolean">
+  Suppress non-error output.
+</ParamField>
+
+<ParamField path="--watcher" type="boolean">
+  Run in watcher mode. When set, the command respects the `codexPlusPlus.autoUpdate` setting in `config.json` and exits early (running only `repair`) if auto-update is disabled by the user.
+</ParamField>
+
+<ParamField path="--force" type="boolean">
+  Download and rebuild even if the selected release version is already installed.
+</ParamField>
+
+### What update does
+
+1. Resolves the target ref — either the explicit `--ref` value or the tag from the latest GitHub release API response.
+2. Skips the download if the resolved version matches the currently installed version (unless `--force` is passed).
+3. Downloads a `.tar.gz` archive of the source from `codeload.github.com`, extracts it to a temp directory, and verifies the `package.json` version matches the requested tag.
+4. Installs dependencies (`npm ci` or `npm install`) and runs `npm run build`.
+5. Rotates the source directory: the current install is renamed to `.previous`, the new build replaces it.
+6. Runs `repair` to push the freshly built runtime into the live app bundle (unless `--no-repair`).
+7. On any failure after the source swap, rolls back to the `.previous` directory automatically.
+
+### Examples
+
+<CodeGroup>
+
+```sh Update to the latest release
+codexplusplus update
+```
+
+```sh Download from the main branch instead of a release
+codexplusplus update --ref main
+```
+
+```sh Update without re-patching the app
+codexplusplus update --no-repair
+```
+
+```sh Force a re-download of the already-installed version
+codexplusplus update --force
+```
+
+</CodeGroup>
+
+<Note>
+  `update` requires `npm` to be available on `PATH`. It builds from source; there is no pre-built binary distribution.
+</Note>
+
+---
+
+## update-codex
+
+Restore a signed `Codex.app` so the official Sparkle updater can run, then let the watcher re-apply Codex++ after the update completes.
+
+```sh
+codexplusplus update-codex [options]
+```
+
+<ParamField path="--app" type="string">
+  Path to `Codex.app` or its install directory. Falls back to the path recorded in install state if omitted.
+</ParamField>
+
+<Warning>
+  This command is only supported on macOS. Running it on Linux or Windows exits with an error.
+</Warning>
+
+### Why this command exists
+
+Codex++ patches `Codex.app` and re-signs it with an ad-hoc signature. Sparkle — the macOS auto-update framework Codex uses — refuses to install an update over a bundle that does not carry a valid Developer ID or Apple signature. If you try to trigger a Codex update while Codex++ is installed, Sparkle will either fail or silently abort the update.
+
+`update-codex` solves this by:
+
+1. Finding a signed copy of `Codex.app` — either the pristine backup created during `install`, or a copy Sparkle cached in `~/Library/Caches/com.openai.codex/org.sparkle-project.Sparkle/`.
+2. Moving the patched app aside and restoring the signed backup in place.
+3. Writing an "update mode" marker so the watcher knows to skip re-patching until the Codex version changes.
+4. Opening the restored app (or prompting you to reopen it if Codex was already running).
+
+Once Codex updates and restarts with the new version, the watcher detects the version change, clears update mode, and runs `repair` automatically to re-apply Codex++.
+
+### Example
+
+```sh
+codexplusplus update-codex
+```
+
+<Tip>
+  If Sparkle has not yet downloaded the update, run `update-codex` first to restore the signed app, then trigger the update from within Codex's **Help → Check for Updates** menu. The watcher will re-patch after the new version launches.
+</Tip>

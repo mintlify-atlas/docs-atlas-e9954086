@@ -1,0 +1,114 @@
+---
+title: "Writing tweaks for Codex++"
+description: "A tweak is an ESM module with a manifest and start/stop lifecycle. Learn how to create one, pick the right scope, and get it loading in Codex."
+---
+
+A **tweak** is a folder you drop into your user data directory. It contains a `manifest.json` that describes it and an `index.js` that exports `start(api)` and an optional `stop()`. The Codex++ runtime discovers the folder on launch, validates the manifest, and calls `start` once the app is ready. From that point your code has full access to the Tweak API — settings registration, React fiber utilities, IPC, storage, and more.
+
+## Folder structure
+
+Every tweak follows the same two-file minimum:
+
+```
+my-tweak/
+├── manifest.json
+└── index.js
+```
+
+The folder name is arbitrary. The runtime uses the `id` field inside `manifest.json` as the canonical identifier — not the folder name.
+
+## Minimal example
+
+`manifest.json`:
+
+```json manifest.json
+{
+  "id": "com.you.my-tweak",
+  "name": "My Tweak",
+  "version": "0.1.0",
+  "githubRepo": "you/my-tweak",
+  "description": "Does a thing.",
+  "scope": "renderer"
+}
+```
+
+`index.js`:
+
+```js index.js
+module.exports = {
+  start(api) {
+    api.settings.register({
+      id: "main",
+      title: "My Tweak",
+      render(root) {
+        root.innerHTML = "<p>hello</p>";
+      },
+    });
+  },
+  stop() {},
+};
+```
+
+`index.js` can be either CommonJS (`module.exports = …`) or ESM (`export default …`). The runtime loads it as a CommonJS-shaped module, so both styles work. If you want type checking, see [TypeScript and the SDK](/tweaks/patterns#typescript-and-the-sdk).
+
+## Scope
+
+The `scope` field in `manifest.json` controls which process your tweak runs in.
+
+| Value | Where it runs | APIs available |
+|---|---|---|
+| `"renderer"` (default) | Renderer process only | `settings`, `react`, `ipc`, `fs`, `storage`, `log` |
+| `"main"` | Main process only | `ipc.handle`, `fs`, `storage`, `log`, `codex` |
+| `"both"` | Both processes | All APIs, split by process — check `api.process` to branch |
+
+When `scope` is `"both"`, `start(api)` is called once per process. Use `api.process` to run process-specific code:
+
+```js index.js
+module.exports = {
+  start(api) {
+    if (api.process === "renderer") {
+      // renderer-side work
+    } else {
+      // main-side work
+      api.ipc.handle("ping", () => "pong");
+    }
+  },
+};
+```
+
+## Where to put your tweaks
+
+Drop your tweak folder into the `tweaks/` subdirectory of the Codex++ user data directory for your OS:
+
+| OS | Path |
+|---|---|
+| macOS | `~/Library/Application Support/codex-plusplus/tweaks/` |
+| Linux | `~/.local/share/codex-plusplus/tweaks/` |
+| Windows | `%APPDATA%\codex-plusplus\tweaks\` |
+
+## Reloading
+
+After dropping in a new tweak or editing an existing one, reload Codex to pick up the changes:
+
+- **In the app window:** press `Cmd+R` (macOS) or `Ctrl+R` (Linux/Windows) to trigger a renderer reload.
+- **Full restart:** quit and relaunch Codex.
+
+The Tweak Manager at **Settings → Tweaks** lists every tweak the runtime found, along with its load status and any validation errors.
+
+<Note>
+  Codex++ watches your tweak folder and reloads on file save during development. Your `stop()` function is called before `start()` is re-invoked, so clean up any DOM nodes, event listeners, and IPC handlers inside `stop()`.
+</Note>
+
+## Next steps
+
+<CardGroup cols={3}>
+  <Card title="Manifest reference" icon="file-code" href="/tweaks/manifest">
+    Every manifest.json field with types and examples.
+  </Card>
+  <Card title="API reference" icon="brackets-curly" href="/tweaks/api-reference">
+    Complete reference for the TweakApi passed to start().
+  </Card>
+  <Card title="Patterns and examples" icon="lightbulb" href="/tweaks/patterns">
+    Practical patterns for DOM injection, keybinds, and IPC.
+  </Card>
+</CardGroup>

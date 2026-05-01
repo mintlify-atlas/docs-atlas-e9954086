@@ -1,0 +1,125 @@
+---
+title: "codexplusplus install — Patch and unpatch Codex.app"
+description: "Install and uninstall commands that patch Codex.app to load the tweak runtime, covering all flags, the eight-step install process, and Gatekeeper notes."
+---
+
+The `install` command patches your local Codex.app so the tweak runtime loads on every startup. It backs up your app bundle, injects the loader into `app.asar`, updates the integrity metadata, optionally flips an Electron fuse, re-signs the app on macOS, installs the auto-repair watcher, and seeds the default tweak set — all in one step. The `uninstall` command reverses this by restoring the original files from backup and removing the watcher.
+
+## install
+
+Patch Codex.app to load the tweak runtime.
+
+```sh
+codexplusplus install [options]
+```
+
+<ParamField path="--app" type="string">
+  Path to `Codex.app` or its install directory. If omitted, the installer auto-detects the location from standard install paths (`/Applications/Codex.app` on macOS, `%LOCALAPPDATA%/codex/...` on Windows, etc.).
+</ParamField>
+
+<ParamField path="--fuse" type="boolean" default="true">
+  Flip Electron's embedded asar integrity fuse (`EnableEmbeddedAsarIntegrityValidation`) off inside the Electron Framework binary. Disabling this fuse is a belt-and-suspenders measure in addition to rewriting the `ElectronAsarIntegrity` hash in `Info.plist`. Pass `--no-fuse` to skip.
+</ParamField>
+
+<ParamField path="--resign" type="boolean" default="true">
+  Re-sign `Codex.app` with an ad-hoc signature on macOS (`codesign --force --deep --sign -`) after patching. Pass `--no-resign` to skip — useful if you plan to sign with your own identity afterward.
+</ParamField>
+
+<ParamField path="--watcher" type="boolean" default="true">
+  Install the launch agent (macOS) or login item that automatically re-runs `repair --quiet` when it detects a Codex update. Pass `--no-watcher` to skip.
+</ParamField>
+
+<ParamField path="--default-tweaks" type="boolean" default="true">
+  Download and install the default tweak set from their latest GitHub releases on first install. Pass `--no-default-tweaks` to start with an empty tweaks directory.
+</ParamField>
+
+### What install does
+
+The installer runs these steps in order:
+
+<Steps>
+  <Step title="Locate Codex.app">
+    Finds your Codex installation from `--app` or by searching standard platform paths. Performs a write preflight to surface macOS App Management TCC denials early, before any files are modified.
+  </Step>
+  <Step title="Back up originals">
+    Copies `app.asar`, `Info.plist`, and the Electron Framework binary to `<user-data-dir>/backup/` (`~/Library/Application Support/codex-plusplus/backup/` on macOS). On macOS, if the app still carries a Developer ID signature, the entire `Codex.app` bundle is also archived so `update-codex` can restore it later.
+  </Step>
+  <Step title="Patch app.asar">
+    Rewrites `package.json` inside `app.asar` to point `main` at `codex-plusplus-loader.cjs`, and copies the loader stub into the archive. The original entry point is recorded in `package.json` under `__codexpp` so repair and uninstall can restore it.
+  </Step>
+  <Step title="Recompute SHA-256">
+    Reads the new `app.asar` header hash and writes it into `Info.plist` under the `ElectronAsarIntegrity` key so Electron's built-in integrity check accepts the patched archive.
+  </Step>
+  <Step title="Flip the asar integrity fuse">
+    Edits the `EnableEmbeddedAsarIntegrityValidation` fuse byte inside the Electron Framework binary to `off`. This is a secondary guard in case the plist hash is not consulted on the current Electron version.
+  </Step>
+  <Step title="Re-sign ad-hoc">
+    On macOS, runs `codesign --force --deep --sign -` on `Codex.app` and clears any quarantine extended attribute. The resulting ad-hoc signature satisfies Gatekeeper for locally modified bundles.
+  </Step>
+  <Step title="Install the watcher">
+    Registers a launch agent (macOS) or equivalent that polls for Codex updates and runs `repair --quiet` automatically. The watcher also checks for newer Codex++ releases hourly.
+  </Step>
+  <Step title="Install default tweaks">
+    Downloads the latest releases of the default tweak set (`co.bennett.custom-keyboard-shortcuts` and `co.bennett.ui-improvements`) into your tweaks directory.
+  </Step>
+</Steps>
+
+### Examples
+
+<CodeGroup>
+
+```sh Basic install
+codexplusplus install
+```
+
+```sh Custom app path
+codexplusplus install --app /Volumes/External/Applications/Codex.app
+```
+
+```sh Install without default tweaks
+codexplusplus install --no-default-tweaks
+```
+
+```sh Skip watcher and resign (CI/scripted environment)
+codexplusplus install --no-watcher --no-resign
+```
+
+</CodeGroup>
+
+### macOS Gatekeeper and ad-hoc signing
+
+Modifying `Codex.app` invalidates its original Developer ID signature. Codex++ re-signs the bundle with an ad-hoc signature (`-` identity), which Gatekeeper accepts for locally installed apps on macOS 13 and later. On first launch after patching, macOS may show a dialog asking you to confirm opening the app — click **Open**.
+
+<Warning>
+  The installer requires write access to the app bundle. If you installed Codex into `/Applications`, macOS App Management TCC may block writes. Go to **System Settings → Privacy & Security → App Management** and enable your terminal app, then rerun `install`.
+</Warning>
+
+<Note>
+  `codesign` and `plutil` must be available on macOS. Both are included with Xcode Command Line Tools (`xcode-select --install`).
+</Note>
+
+---
+
+## uninstall
+
+Restore `Codex.app` from backup and remove the watcher.
+
+```sh
+codexplusplus uninstall [options]
+```
+
+<ParamField path="--app" type="string">
+  Path to `Codex.app` or its install directory. Falls back to the path recorded in install state if omitted.
+</ParamField>
+
+`uninstall` copies the backed-up `app.asar`, `Info.plist`, and Electron Framework binary back into the app bundle, re-signs on macOS, removes the watcher launch agent, cleans up the runtime and state file, and prints the path to your tweaks directory (which is intentionally left intact).
+
+<Warning>
+  `uninstall` requires that a backup exists in `<user-data-dir>/backup/`. If the backup is missing, the command exits with an error rather than leaving Codex in a partially-restored state. The backup is created automatically during `install`.
+</Warning>
+
+### Example
+
+```sh
+codexplusplus uninstall
+```
